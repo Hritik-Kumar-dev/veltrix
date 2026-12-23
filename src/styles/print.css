@@ -1,0 +1,50 @@
+.print { display: grid; grid-template-columns: 216px minmax(0, 1fr) 304px; min-height: 0; }
+
+.tray { display: flex; flex-direction: column; gap: 6px; min-height: 0; padding: 9px 12px 0; border-right: 1px solid var(--line); background: var(--panel); }
+.tray-list { display: grid; flex: 1; grid-template-columns: 1fr 1fr; align-content: start; gap: 8px; min-height: 0; margin: 6px -12px 0; padding: 2px 12px 16px; overflow-y: auto; }
+.tray-list li { position: relative; }
+.tray-item { display: grid; place-items: center; width: 100%; aspect-ratio: 4 / 5; overflow: hidden; border-radius: 7px; background: var(--stage); }
+.tray-item:hover { box-shadow: 0 0 0 2px var(--hover); }
+.tray-item img { max-width: 100%; max-height: 100%; }
+.tray-pick { position: absolute; top: 6px; left: 6px; }
+
+.print-work { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--stage); }
+.print-head { display: flex; align-items: center; gap: 4px; padding: 7px 10px; }
+.print-head select { width: 170px; margin-right: 4px; }
+.print-zoom { display: flex; align-items: center; margin-left: auto; }
+.print-zoom .chip-btn { justify-content: center; min-width: 52px; }
+.print-area { display: grid; flex: 1; min-height: 0; padding: 24px; overflow: auto; }
+
+.page { position: relative; margin: auto; overflow: hidden; background: #fff; box-shadow: 0 10px 40px rgb(0 0 0 / 0.55); }
+.page:has([data-selected]) { overflow: visible; }
+.page[data-dropping] { outline: 2px solid var(--accent); outline-offset: 3px; }
+.placed { position: absolute; cursor: move; touch-action: none; user-select: none; }
+.placed img { width: 100%; height: 100%; max-width: none; pointer-events: none; }
+.placed:focus-visible { outline-offset: 0; }
+/* Amber on white paper is too faint; this one stays dark enough to see. */
+.placed[data-selected] { outline: 2px solid #b26a00; }
+.placed-handle { position: absolute; width: 11px; height: 11px; margin: -5.5px; border: 2px solid #b26a00; border-radius: 3px; background: #fff; touch-action: none; }
+.placed-handle::after { content: ''; position: absolute; inset: -9px; }
+.placed-handle--nw { top: 0; left: 0; cursor: nwse-resize; }
+.placed-handle--n { top: 0; left: 50%; cursor: ns-resize; }
+.placed-handle--ne { top: 0; left: 100%; cursor: nesw-resize; }
+.placed-handle--e { top: 50%; left: 100%; cursor: ew-resize; }
+.placed-handle--se { top: 100%; left: 100%; cursor: nwse-resize; }
+.placed-handle--s { top: 100%; left: 50%; cursor: ns-resize; }
+.placed-handle--sw { top: 100%; left: 0; cursor: nesw-resize; }
+.placed-handle--w { top: 50%; left: 0; cursor: ew-resize; }
+.placed-handle--rotate { top: -24px; left: 50%; border-radius: 50%; background: #b26a00; cursor: grab; }
+
+@media (max-width: 1080px) {
+  .print { grid-template-columns: 168px minmax(0, 1fr) 280px; }
+}
+
+@media (max-width: 820px) {
+  .print { display: flex; flex-direction: column; overflow-y: auto; }
+  .tray { flex: none; border: 0; border-bottom: 1px solid var(--line); }
+  .tray .hint { display: none; }
+  .tray-list { display: flex; margin-top: 0; padding-bottom: 10px; overflow: auto hidden; }
+  .tray-item { width: 58px; }
+  .tray-pick { top: 3px; left: 3px; }
+  .print-work { flex: none; height: max(380px, 62dvh); }
+}

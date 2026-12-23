@@ -1,135 +1,53 @@
-// ─── PDF Export ───────────────────────────────────────────────────────────────
-// Uses pdf-lib to produce a print-ready PDF at exact physical page dimensions.
-// Element pixel dimensions are derived from mm * scale — not from source pixel size.
-
 import { PDFDocument, degrees } from 'pdf-lib';
-import type { PrintDocument } from './types';
+import type { PDFImage } from 'pdf-lib';
+import { loadImage } from '../autoCrop/imageView';
+import type { ImageAsset } from '../core/assets';
+import { toBlob } from '../core/encode';
+import { currentAsset } from '../types';
 import type { ImageItem } from '../types';
+import { pdfPlacement } from './layout';
+import { placedElements } from './renderPage';
+import type { PrintDocument } from './types';
 import { effectivePageSize } from './units';
 
-const MM_PER_POINT = 25.4 / 72; // 1 PDF point = 25.4/72 mm
+const POINTS_PER_MM = 72 / 25.4;
 
-function mmToPoints(mm: number): number {
-  return mm / MM_PER_POINT;
+async function toPng({ url, width, height }: ImageAsset): Promise<ArrayBuffer> {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  canvas.getContext('2d')!.drawImage(await loadImage(url), 0, 0, width, height);
+  return (await toBlob(canvas, 'image/png')).arrayBuffer();
 }
 
-/**
- * Detect image format from a data URL prefix.
- * pdf-lib supports JPEG and PNG natively.
- */
-function detectFormat(dataUrl: string): 'jpeg' | 'png' | 'unknown' {
-  if (dataUrl.startsWith('data:image/jpeg') || dataUrl.startsWith('data:image/jpg')) return 'jpeg';
-  if (dataUrl.startsWith('data:image/png')) return 'png';
-  return 'unknown';
+async function embed(pdf: PDFDocument, asset: ImageAsset, isResult: boolean): Promise<PDFImage> {
+  // Only our own JPEGs go in as they are: a camera original may rely on an orientation tag that PDF ignores.
+  if (isResult && asset.blob.type === 'image/jpeg') return pdf.embedJpg(await asset.blob.arrayBuffer());
+  return pdf.embedPng(await toPng(asset));
 }
 
-/** Decode a data URL to a plain ArrayBuffer (avoids SharedArrayBuffer TS issues) */
-function dataUrlToArrayBuffer(dataUrl: string): ArrayBuffer {
-  const base64 = dataUrl.split(',')[1];
-  const binary = atob(base64);
-  const buffer = new ArrayBuffer(binary.length);
-  const view = new Uint8Array(buffer);
-  for (let i = 0; i < binary.length; i++) view[i] = binary.charCodeAt(i);
-  return buffer;
-}
-
-/**
- * Convert any image data URL to a PNG data URL via an off-screen canvas.
- * Used when pdf-lib can't embed the image directly (e.g. WebP, BMP).
- */
-async function toPngDataUrl(dataUrl: string): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => {
-      const canvas = document.createElement('canvas');
-      canvas.width  = img.naturalWidth;
-      canvas.height = img.naturalHeight;
-      const ctx = canvas.getContext('2d')!;
-      ctx.drawImage(img, 0, 0);
-      resolve(canvas.toDataURL('image/png'));
-    };
-    img.onerror = reject;
-    img.src = dataUrl;
-  });
-}
-
-/**
- * Export a PrintDocument to a PDF Blob using pdf-lib.
- * Physical page size comes from doc.page (mm). Elements are positioned and
- * sized in mm, converted to PDF points.
- * 
- * NOTE: PDF coordinate origin is bottom-left. We flip Y accordingly.
- */
-export async function exportToPdf(
-  doc: PrintDocument,
-  images: ImageItem[],
-): Promise<Blob> {
-  const pdfDoc = await PDFDocument.create();
-
+/** A PDF at the page's true size, each image embedded once however often it appears. */
+export async function exportToPdf(doc: PrintDocument, images: ImageItem[]): Promise<Blob> {
+  const pdf = await PDFDocument.create();
   const { width_mm, height_mm } = effectivePageSize(doc);
-  const pageW = mmToPoints(width_mm);
-  const pageH = mmToPoints(height_mm);
+  const page = pdf.addPage([width_mm * POINTS_PER_MM, height_mm * POINTS_PER_MM]);
+  const embedded = new Map<string, PDFImage>();
 
-  const page = pdfDoc.addPage([pageW, pageH]);
-
-  // Sort elements by zIndex ascending
-  const sorted = [...doc.elements].sort((a, b) => a.zIndex - b.zIndex);
-
-  for (const el of sorted) {
-    const imgItem = images.find((i) => i.id === el.sourceImageId);
-    if (!imgItem) continue;
-
-    let src = imgItem.processedDataUrl ?? imgItem.originalDataUrl;
-    let fmt = detectFormat(src);
-
-    // If not JPEG or PNG, convert to PNG
-    if (fmt === 'unknown') {
-      src = await toPngDataUrl(src);
-      fmt = 'png';
+  for (const { el, image } of placedElements(doc, images)) {
+    const asset = currentAsset(image);
+    let pdfImage = embedded.get(asset.url);
+    if (!pdfImage) {
+      pdfImage = await embed(pdf, asset, image.processed !== null);
+      embedded.set(asset.url, pdfImage);
     }
-
-    const buffer = dataUrlToArrayBuffer(src);
-
-    let pdfImage;
-    try {
-      pdfImage = fmt === 'jpeg'
-        ? await pdfDoc.embedJpg(buffer)
-        : await pdfDoc.embedPng(buffer);
-    } catch {
-      // Last resort: convert to PNG
-      const pngUrl = await toPngDataUrl(src);
-      pdfImage = await pdfDoc.embedPng(dataUrlToArrayBuffer(pngUrl));
-    }
-
-    // Convert mm to points
-    const x_pt = mmToPoints(el.x_mm);
-    const w_pt = mmToPoints(el.width_mm);
-    const h_pt = mmToPoints(el.height_mm);
-    // PDF origin is bottom-left; flip Y
-    const y_pt = pageH - mmToPoints(el.y_mm) - h_pt;
-
-    // pdf-lib's `degrees()` helper creates the correct rotation type
-    // Rotation in PDF is counter-clockwise; our rotation_deg is also CCW
-    // But PDF rotates around the image's bottom-left corner, so we compensate
-    // with a translate-to-center approach using the rotate option.
+    const { x, y, rotation } = pdfPlacement(el, height_mm);
     page.drawImage(pdfImage, {
-      x: x_pt,
-      y: y_pt,
-      width: w_pt,
-      height: h_pt,
-      // pdf-lib rotates around bottom-left of the image rect;
-      // for a centered rotation we pass rotation and let the viewer handle it.
-      // In practice most images are not rotated, and for rotated ones the
-      // visual placement is correct when the rotation is applied here.
-      rotate: el.rotation_deg !== 0 ? degrees(-el.rotation_deg) : undefined,
+      x: x * POINTS_PER_MM,
+      y: y * POINTS_PER_MM,
+      width: el.width_mm * POINTS_PER_MM,
+      height: el.height_mm * POINTS_PER_MM,
+      rotate: degrees(rotation),
     });
   }
-
-  const pdfBytes = await pdfDoc.save();
-  // Convert Uint8Array to ArrayBuffer to avoid SharedArrayBuffer issues
-  const arrayBuffer = pdfBytes.buffer.slice(
-    pdfBytes.byteOffset,
-    pdfBytes.byteOffset + pdfBytes.byteLength,
-  ) as ArrayBuffer;
-  return new Blob([arrayBuffer], { type: 'application/pdf' });
+  return new Blob([(await pdf.save()) as Uint8Array<ArrayBuffer>], { type: 'application/pdf' });
 }
