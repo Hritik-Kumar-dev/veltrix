@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import type { ImageItem } from '../types';
 import { currentAsset } from '../types';
 import { CutOutline } from './CutOutline';
-import { COVER_TOP, angleTo, resizeElement } from './layout';
+import { COVER_TOP, angleTo, resizeCursor, resizeElement } from './layout';
 import type { ResizeHandle } from './layout';
 import { CUT, cutLine, placedElements } from './renderPage';
 import type { PrintDocument, PrintElement } from './types';
@@ -203,7 +203,7 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
             {el.cutAround !== undefined && <CutOutline el={el} asset={currentAsset(image)} pxPerMm={pxPerMm} />}
             {selected && (
               <>
-                {HANDLES.map((h) => <span key={h} className={`placed-handle placed-handle--${h}`} {...dragProps(h, el)} />)}
+                {HANDLES.map((h) => <span key={h} className={`placed-handle placed-handle--${h}`} style={{ cursor: resizeCursor(h, el.rotation_deg) }} {...dragProps(h, el)} />)}
                 <span className="placed-handle placed-handle--rotate" title="Turn. Hold Shift for steps of 15°" {...dragProps('rotate', el)} />
               </>
             )}

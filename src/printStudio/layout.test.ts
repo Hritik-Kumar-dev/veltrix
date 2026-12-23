@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rotateAround } from '../autoCrop/geometry.ts';
 import {
-  blankStrip, coverCrop, passportGrid, pdfPlacement, pictureBox, printDpi, resizeElement, resolveSize, sheetSlots,
+  blankStrip, coverCrop, passportGrid, pdfPlacement, pictureBox, printDpi, resizeCursor, resizeElement, resolveSize, sheetSlots,
 } from './layout.ts';
 import type { ResizeHandle } from './layout.ts';
 import type { PrintElement } from './types.ts';
@@ -17,6 +17,10 @@ const point = (b: Box, u: number, v: number, degrees: number) => rotateAround(
 );
 
 describe('page layout', () => {
+  it.each<[ResizeHandle, number, string]>([
+    ['nw', 0, 'nwse-resize'], ['e', 0, 'ew-resize'], ['sw', 90, 'nwse-resize'], ['s', 90, 'ew-resize'], ['nw', -90, 'nesw-resize'], ['n', 30, 'nesw-resize'], ['n', -180, 'ns-resize'],
+  ])('points the arrow of handle %s at %s degrees along %s', (handle, rotation, cursor) => expect(resizeCursor(handle, rotation)).toBe(cursor));
+
   it.each<[ResizeHandle, number, number]>([['se', 0, 0], ['nw', 1, 1], ['n', 0.5, 1], ['e', 0, 0.5]])(
     'dragging %s keeps the opposite side in place on a rotated image', (handle, u, v) => {
       const turned = { ...el, rotation_deg: 33 };

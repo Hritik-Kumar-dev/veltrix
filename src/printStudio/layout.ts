@@ -10,6 +10,13 @@ type Box = Pick<PrintElement, 'x_mm' | 'y_mm' | 'width_mm' | 'height_mm'>;
 
 const MIN_SIZE = 5;
 
+const HANDLE_ANGLE: Record<ResizeHandle, number> = { n: 0, ne: 45, e: 90, se: 135, s: 180, sw: 225, w: 270, nw: 315 };
+/** The mouse pointer for a handle: its arrow points the way the handle moves, however the picture is turned. */
+export const resizeCursor = (handle: ResizeHandle, rotation: number): string => {
+  const eighths = Math.round((HANDLE_ANGLE[handle] + rotation) / 45);
+  return ['ns-resize', 'nesw-resize', 'ew-resize', 'nwse-resize'][((eighths % 4) + 4) % 4];
+};
+
 /** A cutting outline keeps at least this far from the picture, so that it never runs over it. */
 export const LEAST_SPACE = 0.2;
 /** How far a picture's cutting outline reaches beyond its own box, the line's thickness included. */

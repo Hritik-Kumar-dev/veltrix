@@ -32,14 +32,14 @@
 .placed[data-selected] { outline: 2px solid #b26a00; }
 .placed-handle { position: absolute; width: 11px; height: 11px; margin: -5.5px; border: 2px solid #b26a00; border-radius: 3px; background: #fff; touch-action: none; }
 .placed-handle::after { content: ''; position: absolute; inset: -9px; }
-.placed-handle--nw { top: 0; left: 0; cursor: nwse-resize; }
-.placed-handle--n { top: 0; left: 50%; cursor: ns-resize; }
-.placed-handle--ne { top: 0; left: 100%; cursor: nesw-resize; }
-.placed-handle--e { top: 50%; left: 100%; cursor: ew-resize; }
-.placed-handle--se { top: 100%; left: 100%; cursor: nwse-resize; }
-.placed-handle--s { top: 100%; left: 50%; cursor: ns-resize; }
-.placed-handle--sw { top: 100%; left: 0; cursor: nesw-resize; }
-.placed-handle--w { top: 50%; left: 0; cursor: ew-resize; }
+.placed-handle--nw { top: 0; left: 0; }
+.placed-handle--n { top: 0; left: 50%; }
+.placed-handle--ne { top: 0; left: 100%; }
+.placed-handle--e { top: 50%; left: 100%; }
+.placed-handle--se { top: 100%; left: 100%; }
+.placed-handle--s { top: 100%; left: 50%; }
+.placed-handle--sw { top: 100%; left: 0; }
+.placed-handle--w { top: 50%; left: 0; }
 .placed-handle--rotate { top: -24px; left: 50%; border-radius: 50%; background: #b26a00; cursor: grab; }
 
 .cut-outline { position: absolute; top: 50%; left: 50%; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
