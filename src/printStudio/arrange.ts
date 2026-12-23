@@ -2,23 +2,32 @@
 
 import { currentAsset } from '../types';
 import type { ImageItem } from '../types';
-import type { BitGrid } from './bitGrid';
 import type { NestItem, NestOptions, NestResult, NestSheet } from './nest';
 import type { NestRequest } from './nest.worker';
-import { pictureOutline, takenPaper } from './outline';
+import { pictureOutline, takenPaper, tiltedOutlines } from './outline';
 import { placedElements } from './renderPage';
 import type { PaperPiece, PrintDocument, PrintElement } from './types';
 import { PAGE_PRESETS, effectivePageSize } from './units';
 
-/** Most printers cannot reach closer to the edge than this. */
-export const PAGE_MARGIN_MM = 5;
-
-const runNest = (request: NestRequest): Promise<NestResult> => new Promise((resolve, reject) => {
+const runWorker = (request: NestRequest): Promise<NestResult> => new Promise((resolve, reject) => {
   const worker = new Worker(new URL('./nest.worker.ts', import.meta.url), { type: 'module' });
   worker.onmessage = ({ data }: MessageEvent<NestResult>) => { resolve(data); worker.terminate(); };
   worker.onerror = (e) => { reject(new Error(e.message || 'Arranging stopped')); worker.terminate(); };
   worker.postMessage(request);
 });
+
+/** Several searches at once, each from its own start. The one that saves the most paper wins. */
+async function runNest(request: NestRequest): Promise<NestResult> {
+  const { budgetMs } = request.options;
+  const searches = budgetMs < 1000 ? 1 : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
+  const results = await Promise.all(Array.from({ length: searches }, (_, seed) =>
+    runWorker({ ...request, options: { ...request.options, seed } })));
+  const better = (a: NestResult, b: NestResult) => {
+    const at = a.score.findIndex((value, i) => value !== b.score[i]);
+    return at >= 0 && a.score[at] < b.score[at] ? a : b;
+  };
+  return results.reduce((best, result) => better(result, best));
+}
 
 const sheetOf = (doc: PrintDocument): NestSheet => {
   const { width_mm, height_mm } = effectivePageSize(doc);
@@ -28,7 +37,7 @@ const sheetOf = (doc: PrintDocument): NestSheet => {
 /** Another empty page of the same layout. After a saved piece comes a fresh A4. */
 export const pageLike = (doc: PrintDocument): PrintDocument => ({
   id: crypto.randomUUID(), group: doc.group, mode: doc.mode, name: doc.name, elements: [],
-  exportSettings: { ...doc.exportSettings },
+  exportSettings: { ...doc.exportSettings }, manual: doc.manual,
   ...(doc.piece ? { page: { ...PAGE_PRESETS.A4 }, portrait: true } : { page: { ...doc.page }, portrait: doc.portrait }),
 });
 
@@ -38,26 +47,29 @@ export const onPiece = (doc: PrintDocument, piece: PaperPiece): PrintDocument =>
 });
 
 /** Pictures of the same look and size share one outline, which the packer relies on to be quick. */
-async function toItems(elements: PrintElement[], images: ImageItem[]): Promise<NestItem[]> {
-  const outlines = new Map<string, Promise<BitGrid>>();
+async function toItems(elements: PrintElement[], images: ImageItem[], tilt: boolean): Promise<NestItem[]> {
+  const outlines = new Map<string, Promise<Pick<NestItem, 'outline' | 'angled'>>>();
   const byId = new Map(images.map((image) => [image.id, image]));
   return Promise.all(elements.map(async (el) => {
     const asset = currentAsset(byId.get(el.sourceImageId)!);
     const boxed = !!el.cover || !!el.border;
     const key = `${asset.url} ${el.width_mm.toFixed(2)} ${el.height_mm.toFixed(2)} ${boxed}`;
-    if (!outlines.has(key)) outlines.set(key, pictureOutline(asset, el.width_mm, el.height_mm, boxed));
-    return { id: el.id, width: el.width_mm, height: el.height_mm, outline: await outlines.get(key)! };
+    if (!outlines.has(key)) {
+      const size = [asset, el.width_mm, el.height_mm, boxed] as const;
+      outlines.set(key, Promise.all([pictureOutline(...size), tilt ? tiltedOutlines(...size) : []]).then(([outline, angled]) => ({ outline, angled })));
+    }
+    return { id: el.id, width: el.width_mm, height: el.height_mm, ...await outlines.get(key)! };
   }));
 }
 
 export interface Arranged {
   pages: PrintDocument[];
-  /** Pictures larger than the paper. Each still gets a page, or it would seem lost. */
-  tooLarge: number;
+  /** Pictures that were larger than the paper, and were made as large as it can hold. */
+  shrunk: number;
 }
 
 /** Hands the pictures out to the sheets first, then to as many blank pages as it takes. */
-function distribute(result: NestResult, elements: PrintElement[], sheets: PrintDocument[], blanks: PrintDocument[], like: PrintDocument): Arranged {
+function distribute(result: NestResult, elements: PrintElement[], sheets: PrintDocument[], blanks: PrintDocument[], like: PrintDocument): PrintDocument[] {
   const byId = new Map(elements.map((el) => [el.id, el]));
   const pages = [...sheets];
   const spare = [...blanks];
@@ -72,54 +84,64 @@ function distribute(result: NestResult, elements: PrintElement[], sheets: PrintD
     const el = byId.get(p.id)!;
     put(p.sheet, { ...el, rotation_deg: p.rotation, x_mm: p.cx - el.width_mm / 2, y_mm: p.cy - el.height_mm / 2 });
   }
-  for (const id of result.tooLarge) {
-    const el = byId.get(id)!;
-    let at = pages.findIndex((page) => !page.elements.length);
-    if (at < 0) at = addPage() - 1;
-    const { width_mm, height_mm } = effectivePageSize(pages[at]);
-    put(at, { ...el, x_mm: (width_mm - el.width_mm) / 2, y_mm: (height_mm - el.height_mm) / 2 });
-  }
-  return { pages, tooLarge: result.tooLarge.length };
+  return pages;
+}
+
+/** Nothing may stick out of the paper: a picture larger than it is made as large as fits, upright or turned. */
+function fitPaper(elements: PrintElement[], paper: NestSheet, margin: number, turn: boolean): { elements: PrintElement[]; shrunk: number } {
+  let shrunk = 0;
+  // Outlines are whole cells: leave them room for rounding up.
+  const [w, h] = [Math.floor(paper.width - margin * 2) - 0.01, Math.floor(paper.height - margin * 2) - 0.01];
+  return {
+    elements: elements.map((el) => {
+      const upright = Math.min(w / el.width_mm, h / el.height_mm);
+      const scale = turn ? Math.max(upright, Math.min(h / el.width_mm, w / el.height_mm)) : upright;
+      if (scale >= 1) return el;
+      shrunk++;
+      return { ...el, width_mm: el.width_mm * scale, height_mm: el.height_mm * scale };
+    }),
+    shrunk,
+  };
 }
 
 /** Add pictures in the first free spots. Nothing already on the pages moves. */
-export async function addToPages(pages: PrintDocument[], added: PrintElement[], images: ImageItem[], gap: number): Promise<Arranged> {
+export async function addToPages(pages: PrintDocument[], added: PrintElement[], images: ImageItem[], gap: number, margin: number): Promise<Arranged> {
   const like = pages.find((page) => !page.piece) ?? pages[0];
+  const blank = sheetOf(pageLike(like));
+  const { elements, shrunk } = fitPaper(added, blank, margin, true);
   const result = await runNest({
-    items: await toItems(added, images),
+    items: await toItems(elements, images, false),
     sheets: await Promise.all(pages.map(async (page) => ({ ...sheetOf(page), used: await takenPaper(page, images) }))),
-    blank: sheetOf(pageLike(like)),
-    options: { gap, margin: PAGE_MARGIN_MM, turn: false, budgetMs: 250 },
+    blank, options: { gap, margin, turn: true, budgetMs: 250 },
   });
-  return distribute(result, added, pages, [], like);
+  return { pages: distribute(result, elements, pages, [], like), shrunk };
 }
 
-export type PackOptions = Pick<NestOptions, 'gap' | 'turn' | 'budgetMs'>;
+export type PackOptions = Pick<NestOptions, 'gap' | 'margin' | 'turn' | 'budgetMs'>;
 
 /** Everything on the pages, packed from the top so that the blank rest stays in one piece. */
 export async function packPages(pages: PrintDocument[], images: ImageItem[], pieces: PaperPiece[], options: PackOptions, scale = 1): Promise<Arranged> {
-  const elements = pages.flatMap((page) => placedElements(page, images).map(({ el }) => (
-    scale === 1 ? el : { ...el, width_mm: el.width_mm * scale, height_mm: el.height_mm * scale })));
-  const own = pages.filter((page) => page.piece).map((page) => ({ ...page, elements: [] }));
   const like = pages.find((page) => !page.piece) ?? pages[0];
+  const blank = sheetOf(pageLike(like));
+  const { elements, shrunk } = fitPaper(pages.flatMap((page) => placedElements(page, images).map(({ el }) => (
+    scale === 1 ? el : { ...el, width_mm: el.width_mm * scale, height_mm: el.height_mm * scale }))), blank, options.margin, options.turn);
+  const own = pages.filter((page) => page.piece).map((page) => ({ ...page, elements: [] }));
   const sheets = [...own, ...pieces.map((piece) => onPiece(pageLike(like), piece))];
-  const result = await runNest({
-    items: await toItems(elements, images), sheets: sheets.map(sheetOf), blank: sheetOf(pageLike(like)),
-    options: { ...options, margin: PAGE_MARGIN_MM },
-  });
-  const arranged = distribute(result, elements, sheets, pages.filter((page) => !page.piece), like);
-  return { ...arranged, pages: arranged.pages.filter((page) => page.elements.length) };
+  const result = await runNest({ items: await toItems(elements, images, options.turn), sheets: sheets.map(sheetOf), blank, options });
+  const made = distribute(result, elements, sheets, pages.filter((page) => !page.piece), like);
+  return { pages: made.filter((page) => page.elements.length).map((page) => ({ ...page, manual: false })), shrunk };
 }
 
 /** The largest scale at which everything goes on one page, and that page. */
 export async function shrinkToPage(pages: PrintDocument[], images: ImageItem[], options: PackOptions): Promise<{ page: PrintDocument; scale: number } | null> {
+  const whole = pages.map((page) => ({ ...page, piece: undefined }));
   let best: { page: PrintDocument; scale: number } | null = null;
   let low = 0.1;
   let high = 1;
-  for (let step = 0; step < 8; step++) {
-    const scale: number = best || step > 0 ? (low + high) / 2 : 0.7;
-    const { pages: made, tooLarge } = await packPages(pages.map((page) => ({ ...page, piece: undefined })), images, [], { ...options, budgetMs: 300 }, scale);
-    if (made.length === 1 && !tooLarge) {
+  for (let step = 0; step < 7; step++) {
+    const scale: number = step === 0 ? 0.7 : (low + high) / 2;
+    const { pages: made } = await packPages(whole, images, [], { ...options, budgetMs: 1000 }, scale);
+    if (made.length === 1) {
       best = { page: { ...made[0], piece: pages[0].piece }, scale };
       low = scale;
     } else high = scale;

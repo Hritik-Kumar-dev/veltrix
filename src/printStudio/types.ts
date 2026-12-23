@@ -45,6 +45,8 @@ export interface PrintDocument {
   exportSettings: { dpi: number };
   /** Number of the saved piece of paper this page is printed on. */
   piece?: number;
+  /** Pictures were placed by hand, so they stay put until packing is asked for. */
+  manual?: boolean;
   /** Mark where to cut off the blank rest, and the number that rest is saved under. */
   cut?: { piece: number; saved?: boolean };
 }
@@ -56,6 +58,16 @@ export interface PaperPiece {
   height_mm: number;
   /** ISO date. */
   savedAt: string;
+}
+
+/** How pictures are kept apart and packed. */
+export interface PackSettings {
+  gap: number;
+  /** Strip along the edge that the printer cannot reach. */
+  margin: number;
+  turn: boolean;
+  /** Fill saved paper before taking new sheets. */
+  usePieces: boolean;
 }
 
 export interface PassportSettings {

@@ -3,51 +3,60 @@ import { FileDown, ImagePlus, Loader2, Minus, Plus, Trash2, X } from 'lucide-rea
 import toast from 'react-hot-toast';
 import { Dialog } from '../components/Dialog';
 import { saveBlob } from '../core/exportFiles';
+import { buildCutout } from '../background/cutout';
+import { useBackgroundRemoval } from '../background/useBackgroundRemoval';
+import type { ImageStore } from '../hooks/useImageStore';
+import { blobToMatte } from '../imaging/pixels';
 import { EnhanceDialog } from '../enhance/EnhanceDialog';
 import { AUTO_COLOR, NO_COLOR } from '../enhance/color';
 import { enhanceImage, hasQuality, settingsOf } from '../enhance/enhanceImage';
 import { safeFileName } from '../renameUtils';
-import { currentAsset } from '../types';
-import type { EnhanceSettings, Enhanced, ImageItem } from '../types';
+import { croppedAsset, currentAsset } from '../types';
+import type { EnhanceSettings, ImageItem } from '../types';
 import { addToPages, onPiece, packPages, pageLike, shrinkToPage } from './arrange';
-import { ElementPanel } from './ElementPanel';
-import { countOf, gridFor, pieceName, printDpi, resolveSize } from './layout';
+import { SHEET_MARGIN_MM, countOf, fitOnePage, gridFor, pagesNeeded, pictureBox, pieceName, printDpi, resolveSize } from './layout';
+import { nearestFree } from './outline';
 import { PagePanel } from './PagePanel';
 import { PassportPanel } from './PassportPanel';
 import { PickPanel } from './PickPanel';
 import { PiecesPanel } from './PiecesPanel';
+import { PictureCard } from './PictureCard';
+import { PictureTools } from './PictureTools';
+import type { PictureActions } from './PictureTools';
 import { PrintCanvas, TRAY_TYPE } from './PrintCanvas';
-import { QualityPanel } from './QualityPanel';
 import { cutLine, placedElements, renderPage } from './renderPage';
 import { SavePaperPanel } from './SavePaperPanel';
-import type { PackChoice } from './SavePaperPanel';
 import { PX_PER_MM, effectivePageSize } from './units';
 import type { PaperPiece, PrintDocument, PrintElement } from './types';
 import { numberStrips, usePrintStudio } from './usePrintStudio';
+import '../styles/background.css';
 import '../styles/print.css';
 
 const ZOOM_STEPS = [0.25, 0.33, 0.5, 0.67, 0.75, 1, 1.25, 1.5, 2, 3, 4];
 const DPI = [150, 300, 600];
-const NEW_PICTURE_GAP_MM = 2;
 type Format = 'pdf' | 'png' | 'jpg';
 
 interface Props {
-  images: ImageItem[];
-  onEnhanced: (id: string, enhanced: Enhanced | null) => void;
+  store: ImageStore;
   onImport: () => void;
   importing: boolean;
+  /** Open a picture in the Background tab, to correct its cut-out by brush. */
+  onFixEdges: (id: string) => void;
 }
 
 const pagesText = (n: number) => `${n} ${n === 1 ? 'page' : 'pages'}`;
 
-export default function PrintStudio({ images, onEnhanced, onImport, importing }: Props) {
+/** Lets React show what was just changed, so that later work sees it. */
+const nextRender = () => new Promise((resolve) => { setTimeout(resolve); });
+
+export default function PrintStudio({ store, onImport, importing, onFixEdges }: Props) {
+  const { images, setEnhanced: onEnhanced } = store;
   const studio = usePrintStudio();
-  const { doc, pages, mode, selected, displayUnit, pieces } = studio;
+  const { doc, pages, mode, displayUnit, pieces, packing } = studio;
   const page = effectivePageSize(doc);
   const [exporting, setExporting] = useState<Format | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState<'place' | 'pack' | 'shrink' | null>(null);
-  const [enhancing, setEnhancing] = useState<string | null>(null);
   /** Pictures improved so far, in pictures, or null when none is being worked on. */
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [pickedIds, setPicked] = useState<string[]>([]);
@@ -56,9 +65,21 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
   const placed = pages.flatMap((p) => placedElements(p, images));
   const timesPlaced = new Map<string, number>();
   for (const { image } of placed) timesPlaced.set(image.id, (timesPlaced.get(image.id) ?? 0) + 1);
-  const selectedImage = selected && images.find((image) => image.id === selected.sourceImageId);
-  /** What quality and colour apply to: the picture chosen on the page, or those ticked in the tray. */
-  const targets = selectedImage ? [selectedImage] : picked;
+  const selectedImage = studio.selected && images.find((image) => image.id === studio.selected!.sourceImageId);
+  /** As it is shown: a picture cut out since it was placed has other proportions. */
+  const selected = studio.selected && selectedImage
+    ? pictureBox(studio.selected, currentAsset(selectedImage).width / currentAsset(selectedImage).height) : null;
+  const margin = mode === 'passport' ? Math.min(packing.margin, SHEET_MARGIN_MM) : packing.margin;
+  const manual = pages.some((p) => p.manual);
+  /** Pictures the light and colour dialog applies to. */
+  const [placing, setPlacing] = useState(false);
+  const [adjusting, setAdjusting] = useState<ImageItem[]>([]);
+  /** Asked when passport photos need more than one page. */
+  const [askPages, setAskPages] = useState<{ total: number; pages: number } | null>(null);
+  const removal = useBackgroundRemoval(store);
+  /** For work that goes on after pictures or pages changed. */
+  const latest = useRef({ images, pages, group: doc.group });
+  useEffect(() => { latest.current = { images, pages, group: doc.group }; });
 
   // Zoom: null follows the window so that a whole page is always in view.
   const [chosenZoom, setZoom] = useState<number | null>(null);
@@ -113,23 +134,125 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
     }
   };
 
-  const warnLarge = (n: number) => {
-    if (n) toast(`${n === 1 ? '1 picture is' : `${n} pictures are`} larger than the paper. Choose a larger page or a smaller size.`, { id: 'large', duration: 8000 });
+  /** Pack all pictures of the layout, `added` ones included. */
+  const pack = async (added: PrintElement[], settings = packing, select: string | null = null): Promise<{ pages: number; shrunk: number }> => {
+    const { pages: before, images: all, group } = latest.current;
+    const [first, ...rest] = before;
+    const whole = [{ ...first, elements: [...first.elements, ...added] }, ...rest];
+    // Paper lying under another layout is spoken for.
+    const taken = new Set(studio.documents.map((d) => d.piece));
+    const free = settings.usePieces ? pieces.filter((piece) => !taken.has(piece.number)).sort((a, b) => a.height_mm - b.height_mm) : [];
+    const n = whole.reduce((sum, p) => sum + p.elements.length, 0);
+    const { gap, turn } = settings;
+    const result = await packPages(whole, all, free, { gap, turn, margin: settings.margin, budgetMs: n < 2 ? 200 : Math.min(4500, 1000 + n * 250) });
+    if (result.pages.length) studio.setPages(group, result.pages, { cut: true, select });
+    return { pages: result.pages.length, shrunk: result.shrunk };
+  };
+
+  const warnShrunk = (n: number) => {
+    if (n) toast(`${n === 1 ? '1 picture was' : `${n} pictures were`} larger than the paper and had to be made smaller. Choose larger paper under Paper to keep the size.`, { id: 'large', duration: 9000 });
   };
 
   const placePicked = () => work('place', async () => {
     const added = picked.flatMap((image) => {
-      const copies = resolveSize(studio.sizes[image.id], 1).copies;
+      const { copies } = resolveSize(studio.sizes[image.id], 1);
       return Array.from({ length: copies }, () => newElement(image));
     });
-    const result = await addToPages(pages, added, images, NEW_PICTURE_GAP_MM);
-    announce(`${added.length === 1 ? '1 picture' : `${added.length} pictures`} added. ${pagesText(result.pages.length)} in all.`);
-    studio.setPages(doc.group, result.pages, { select: added.length === 1 ? added[0].id : null });
+    const what = added.length === 1 ? '1 picture' : `${added.length} pictures`;
+    announce(`${what} added`);
+    let shrunk: number;
+    if (manual) {
+      const result = await addToPages(pages, added, images, packing.gap, margin);
+      studio.setPages(doc.group, result.pages, { select: added.length === 1 ? added[0].id : null });
+      shrunk = result.shrunk;
+    } else ({ shrunk } = await pack(added, packing, added.length === 1 ? added[0].id : null));
     setPicked([]);
-    warnLarge(result.tooLarge);
+    warnShrunk(shrunk);
   });
 
-  const dropOn = (target: PrintDocument, imageId: string, x: number, y: number) => {
+  const packAll = () => work('pack', async () => {
+    announce(`All ${placed.length} pictures packed`);
+    warnShrunk((await pack([])).shrunk);
+  });
+
+  /**
+   * After a picture was moved, turned or resized: if it now lies on another one or sticks out of the
+   * page, bring it to the nearest free place, on another page if there is none on this one.
+   */
+  const settle = async (id: string, patch: Partial<Omit<PrintElement, 'id'>> = {}, onPage?: string, byHand = true) => {
+    const { pages: all, images: list } = latest.current;
+    const home = all.find((p) => p.elements.some((el) => el.id === id));
+    const image = list.find((item) => item.id === home?.elements.find((el) => el.id === id)?.sourceImageId);
+    if (!home || !image) return;
+    const asset = currentAsset(image);
+    let el = pictureBox({ ...home.elements.find((e) => e.id === id)!, ...patch }, asset.width / asset.height);
+    const target = all.find((p) => p.id === onPage) ?? home;
+    const paper = effectivePageSize(target);
+    const rad = (el.rotation_deg * Math.PI) / 180;
+    const [c, n] = [Math.abs(Math.cos(rad)), Math.abs(Math.sin(rad))];
+    const most = Math.min(
+      (Math.floor(paper.width_mm - margin * 2) - 0.01) / (el.width_mm * c + el.height_mm * n),
+      (Math.floor(paper.height_mm - margin * 2) - 0.01) / (el.width_mm * n + el.height_mm * c),
+    );
+    if (most < 1) {
+      el = {
+        ...el, width_mm: el.width_mm * most, height_mm: el.height_mm * most,
+        x_mm: el.x_mm + (el.width_mm * (1 - most)) / 2, y_mm: el.y_mm + (el.height_mm * (1 - most)) / 2,
+      };
+      warnShrunk(1);
+    }
+    const others = all.filter((p) => p !== target);
+    for (const page of [target, ...others, { ...pageLike(target), id: '' }]) {
+      const spot = await nearestFree(page, el, list, margin);
+      if (!spot) continue;
+      const settled = { ...el, ...spot };
+      if (page.id) {
+        studio.moveToPage(id, page.id, settled);
+        if (page !== target) toast(`No room left there. Moved to page ${all.indexOf(page) + 1}.`, { id: 'room' });
+      } else {
+        studio.setPages(home.group, [
+          ...all.map((p) => ({ ...p, elements: p.elements.filter((e) => e.id !== id) })), { ...page, id: crypto.randomUUID(), elements: [settled] },
+        ], { select: id });
+        toast('No room left there. Moved to a new page.', { id: 'room' });
+      }
+      break;
+    }
+    if (byHand) studio.updateLayout(home.group, { manual: true });
+  };
+
+  /** From the card: a new size is packed again right away, unless pictures were placed by hand. */
+  const changeSelected = (patch: Partial<Omit<PrintElement, 'id'>>) => {
+    if (!selected) return;
+    const isSize = patch.width_mm !== undefined || patch.height_mm !== undefined;
+    if (isSize && !manual && mode === 'free') {
+      const { id } = selected;
+      studio.updateElement(id, patch);
+      void work('pack', async () => {
+        await nextRender();
+        warnShrunk((await pack([], packing, id)).shrunk);
+      });
+      return;
+    }
+    // Grow and shrink around the middle, so that a picture does not wander off.
+    const middle = isSize ? {
+      x_mm: selected.x_mm + (selected.width_mm - (patch.width_mm ?? selected.width_mm)) / 2,
+      y_mm: selected.y_mm + (selected.height_mm - (patch.height_mm ?? selected.height_mm)) / 2,
+    } : {};
+    void settle(selected.id, { ...middle, ...patch }, undefined, patch.lockAspect === undefined);
+  };
+
+  const duplicate = async (id: string) => {
+    const el = pages.flatMap((p) => p.elements).find((e) => e.id === id);
+    if (!el) return;
+    const copy = { ...el, id: crypto.randomUUID() };
+    if (!manual && mode === 'free') return work('pack', async () => { await pack([copy], packing, copy.id); });
+    return work('place', async () => {
+      const result = await addToPages(pages, [copy], images, packing.gap, margin);
+      studio.setPages(doc.group, result.pages, { select: copy.id });
+    });
+  };
+
+  const dropOn = async (target: PrintDocument, imageId: string, x: number, y: number) => {
     const image = images.find((item) => item.id === imageId);
     if (!image) return;
     const el = newElement(image);
@@ -137,20 +260,12 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
     const dropped = { ...el, zIndex, x_mm: x - el.width_mm / 2, y_mm: y - el.height_mm / 2 };
     studio.setPages(doc.group, pages.map((p) => (p.id === target.id ? { ...p, elements: [...p.elements, dropped] } : p)), { select: el.id });
     setPicked([]);
+    await nextRender();
+    await settle(el.id);
   };
 
-  const pack = (choice: PackChoice) => work('pack', async () => {
-    // Paper lying under another layout is spoken for.
-    const taken = new Set(studio.documents.map((d) => d.piece));
-    const free = choice.usePieces ? pieces.filter((piece) => !taken.has(piece.number)).sort((a, b) => a.height_mm - b.height_mm) : [];
-    const result = await packPages(pages, images, free, { ...choice, budgetMs: 2500 });
-    announce(`All ${placed.length} pictures packed on ${pagesText(result.pages.length)}`);
-    studio.setPages(doc.group, result.pages, { cut: true });
-    warnLarge(result.tooLarge);
-  });
-
-  const shrink = (choice: PackChoice) => work('shrink', async () => {
-    const result = await shrinkToPage(pages, images, { ...choice, budgetMs: 300 });
+  const shrink = () => work('shrink', async () => {
+    const result = await shrinkToPage(pages, images, { gap: packing.gap, turn: packing.turn, margin, budgetMs: 1000 });
     if (!result) {
       toast.error('There are too many pictures for one page');
       return;
@@ -159,24 +274,28 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
     studio.setPages(doc.group, [result.page], { cut: true });
   });
 
-  const makePassport = () => {
-    const { passport } = studio;
+  const passportTotal = picked.reduce((sum, image) => sum + countOf(studio.passport, image.id), 0);
+
+  /** Rows of photos over as many pages as it takes. Every photo asked for ends up on one. */
+  const makePassport = (passport = studio.passport) => {
     const people = picked.flatMap((image) => Array.from({ length: countOf(passport, image.id) }, () => image));
     const first = gridFor(passport, page);
-    if (!first.slots.length) {
-      toast.error('This photo size does not fit the paper');
+    const more = pageLike(doc);
+    const exact = { ...passport, width_mm: first.width, height_mm: first.height };
+    // Later pages may be narrower than this one: no more in a row than fit at the same size.
+    const next = gridFor({ ...exact, perRow: Math.max(1, Math.min(passport.perRow, gridFor(exact, effectivePageSize(more)).exactPerRow)) }, effectivePageSize(more));
+    const following = next.width > first.width - 0.05 ? next.slots.length : 0;
+    if (!first.slots.length || pagesNeeded(first.slots.length, following, people.length) === Infinity) {
+      toast.error('This photo size does not fit the paper. Choose a smaller size or larger paper.');
       return;
     }
     const made: PrintDocument[] = [];
     for (let at = 0; at < people.length;) {
-      const base: PrintDocument = made.length ? pageLike(doc) : { ...doc, elements: [] };
-      const { slots, exactPerRow } = made.length
-        ? gridFor({ ...passport, width_mm: first.width, height_mm: first.height }, effectivePageSize(base)) : first;
-      if (!slots.length || (made.length && exactPerRow < 1)) break;
+      const { slots } = made.length ? next : first;
       const here = people.slice(at, at + slots.length);
       at += here.length;
       made.push({
-        ...base,
+        ...(made.length ? pageLike(doc) : { ...doc, elements: [] }),
         elements: here.map((image, i) => ({
           id: crypto.randomUUID(), sourceImageId: image.id, x_mm: slots[i].x, y_mm: slots[i].y, width_mm: first.width, height_mm: first.height,
           rotation_deg: 0, lockAspect: true, cover: true, border: passport.border, zIndex: i + 1,
@@ -186,6 +305,14 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
     announce(`${people.length} photos on ${pagesText(made.length)}`);
     studio.setPages(doc.group, made, { cut: true });
   };
+
+  const startPassport = () => {
+    const fits = gridFor(studio.passport, page).slots.length;
+    const later = gridFor(studio.passport, effectivePageSize(pageLike(doc))).slots.length;
+    if (passportTotal <= fits || !fits) makePassport();
+    else setAskPages({ total: passportTotal, pages: pagesNeeded(fits, later, passportTotal) });
+  };
+  const onePage = askPages && fitOnePage(studio.passport, page, askPages.total);
 
   const saveStrips = (of: PrintDocument[]) => {
     const names = of.filter((p) => cutLine(p, p.elements) && !p.cut?.saved).map((p) => pieceName(p.cut!.piece));
@@ -237,6 +364,65 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
     else toast.success('Done');
   };
 
+  /** Until the new versions of these pictures have arrived. Gives up soon, as some may not have changed at all. */
+  const changesSeen = async (before: ImageItem[]) => {
+    const isOld = () => latest.current.images.some((image) => before.includes(image));
+    for (let tries = 0; tries < 20 && isOld(); tries++) await new Promise((resolve) => { setTimeout(resolve, 25); });
+  };
+
+  /** A picture that changed its outline can be packed tighter. */
+  const repack = async (changed: ImageItem[]) => {
+    await changesSeen(changed);
+    const now = latest.current;
+    if (mode !== 'free' || now.pages.some((p) => p.manual)) return;
+    if (now.pages.some((p) => p.elements.some((el) => changed.some((image) => image.id === el.sourceImageId)))) await work('pack', async () => { await pack([]); });
+  };
+
+  /** Changing the background undoes quality and colour, which come after it: do those again. */
+  const improveAgain = async (before: ImageItem[]) => {
+    await changesSeen(before);
+    const again = before.filter((image) => image.enhanced)
+      .flatMap((image) => latest.current.images.find((now) => now.id === image.id && !now.enhanced) ?? []);
+    if (again.length) await enhance(again, (image) => settingsOf(before.find((old) => old.id === image.id)!));
+  };
+
+  const actions: PictureActions = {
+    working: removal.progress ? {
+      label: removal.progress.stage === 'download' ? 'Getting the model, once' : 'Cutting out',
+      share: (removal.progress.done + (removal.progress.stage === 'download' ? 0 : removal.progress.share)) / removal.progress.total,
+    } : progress && { label: 'Improving', share: progress.done / progress.total },
+    onQuality: (list, quality) => void enhance(list, (image) => ({ ...settingsOf(image), quality })),
+    onAutoColor: (list, on) => void enhance(list, (image) => ({ ...settingsOf(image), ...(on ? AUTO_COLOR : NO_COLOR) })),
+    onAdjust: setAdjusting,
+    onRemoveBackground: (list) => void (async () => {
+      const left = list.filter((image) => !image.cutout);
+      // An ID photo keeps its frame, on white. Anything else is trimmed to its subject.
+      await removal.run(left.map((image) => image.id), 'auto', mode === 'passport' ? '#ffffff' : null);
+      await improveAgain(left);
+      await repack(left);
+    })(),
+    onBackdrop: (list, backdrop) => void (async () => {
+      try {
+        for (const image of list) {
+          if (!image.cutout || image.cutout.backdrop === backdrop) continue;
+          const { matte } = await blobToMatte(image.cutout.matte);
+          store.setCutout(image.id, await buildCutout(croppedAsset(image), matte, image.cutout.method, backdrop));
+        }
+      } catch (err) {
+        console.error('Could not change the background', err);
+        toast.error('The background could not be changed');
+      }
+      await improveAgain(list);
+      await repack(list);
+    })(),
+    onRestoreBackground: (list) => void (async () => {
+      for (const image of list) store.setCutout(image.id, null);
+      await improveAgain(list);
+      await repack(list);
+    })(),
+    onFixEdges: (image) => onFixEdges(image.id),
+  };
+
   const usePiece = (piece: PaperPiece) => {
     announce(`This page is now ${pieceName(piece.number)}`);
     studio.setPages(doc.group, pages.map((p) => (p.id === doc.id ? onPiece(p, piece) : p)));
@@ -256,11 +442,11 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
     </button>
   );
 
-  const enhanceImageItem = images.find((image) => image.id === enhancing);
+  const enhanceImageItem = adjusting.length ? images.find((image) => image.id === adjusting[0].id) : undefined;
   const layouts = studio.documents.filter((d, i, all) => d.mode === mode && all.findIndex((other) => other.group === d.group) === i);
 
   return (
-    <main className="print">
+    <main className="print" data-picking={picked.length > 0 || undefined}>
       <aside className="tray" aria-label="Images">
         <div className="panel-head">
           <h3>Images</h3>
@@ -302,6 +488,49 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
         </ul>
       </aside>
 
+      <aside className="inspector" aria-label="Print settings">
+        <div className="inspector-scroll">
+          {mode === 'passport' ? (
+            <PassportPanel images={picked} settings={studio.passport} page={page} onChange={studio.setPassport} onMake={startPassport} />
+          ) : picked.length > 0 ? (
+            <PickPanel images={picked} sizes={studio.sizes} unit={displayUnit} busy={busy !== null} onSizes={studio.setSizes} onPlace={() => void placePicked()} />
+          ) : !placed.length && <p className="hint print-start">Select pictures, set their size here, and put them on the page.</p>}
+          {picked.length > 0 && <section className="panel"><PictureTools images={picked} actions={actions} /></section>}
+          {mode === 'free' && placed.length > 0 && !picked.length && (
+            <SavePaperPanel
+              pictures={placed.length} pages={pages.length} pieces={pieces.length} settings={packing} manual={manual} busy={busy}
+              onChange={studio.setPacking} onPack={() => void packAll()} onShrink={() => void shrink()}
+            />
+          )}
+          <PiecesPanel
+            doc={doc} pieces={pieces}
+            onMark={(on) => (on ? studio.numberPages([doc.id]) : studio.updatePage({ cut: undefined }))}
+            onPrinted={() => saveStrips([doc])} onUse={usePiece}
+            onThrowAway={(piece) => { announce(`${pieceName(piece.number)} removed`); studio.deletePiece(piece.number); }}
+          />
+          <PagePanel
+            doc={doc} unit={displayUnit} pieces={pieces} onUnit={studio.setUnit} onPiece={usePiece}
+            onChange={(patch) => (doc.piece ? studio.updatePage({ ...patch, piece: undefined }) : studio.updateLayout(doc.group, patch))}
+          />
+          <section className="panel">
+            <div className="panel-head"><h3>File</h3></div>
+            <label className="field"><span>Name</span>
+              <input type="text" value={doc.name} spellCheck={false} onChange={(e) => studio.updateLayout(doc.group, { name: e.target.value })} />
+            </label>
+            <label className="field"><span>PNG and JPG resolution</span>
+              <select value={doc.exportSettings.dpi} onChange={(e) => studio.updateLayout(doc.group, { exportSettings: { dpi: Number(e.target.value) } })}>
+                {[...new Set([...DPI, doc.exportSettings.dpi])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{d} dpi</option>)}
+              </select>
+            </label>
+          </section>
+        </div>
+        <footer className="inspector-foot">
+          {exportButton('jpg', 'JPG')}
+          {exportButton('png', 'PNG')}
+          {exportButton('pdf', pages.length > 1 ? `PDF, ${pages.length} pages` : 'Download PDF', true)}
+        </footer>
+      </aside>
+
       <section className="print-work" aria-label="Page">
         <header className="print-head">
           <div className="segmented print-mode" role="group" aria-label="What to print">
@@ -333,8 +562,9 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
                   <PrintCanvas
                     doc={p} zoom={zoom} images={images} selectedId={selected?.id ?? null}
                     onSelect={(id) => { studio.select(id); if (id) setPicked([]); }}
-                    onUpdate={studio.updateElement} onDelete={studio.deleteElement} onMoveToPage={studio.moveToPage}
-                    onDropImage={(id, x, y) => dropOn(p, id, x, y)}
+                    onUpdate={studio.updateElement} onDelete={studio.deleteElement}
+                    onSettle={(id, over) => void settle(id, over ? { x_mm: over.x_mm, y_mm: over.y_mm } : {}, over?.pageId)}
+                    onPlacing={setPlacing} onDropImage={(id, x, y) => void dropOn(p, id, x, y)}
                   />
                 </figure>
               ))}
@@ -344,79 +574,50 @@ export default function PrintStudio({ images, onEnhanced, onImport, importing }:
             </div>
           )}
         </div>
+        {selected && selectedImage && !placing && (
+          <PictureCard
+            key={selected.id} element={selected} image={selectedImage} unit={displayUnit} actions={actions}
+            dpi={printDpi(currentAsset(selectedImage), selected.width_mm, selected.height_mm)}
+            onChange={changeSelected} onDelete={() => studio.deleteElement(selected.id)} onDuplicate={() => void duplicate(selected.id)}
+            onRestack={(direction) => studio.restack(selected.id, direction)} onClose={() => studio.select(null)}
+          />
+        )}
+        {busy && <p className="stage-status" role="status"><Loader2 size={16} className="spin" /> {busy === 'shrink' ? 'Finding the largest size that fits' : 'Finding the tightest fit'}</p>}
       </section>
-
-      <aside className="inspector" aria-label="Print settings">
-        <div className="inspector-scroll">
-          {selected && selectedImage && (
-            <ElementPanel
-              key={selected.id} element={selected} unit={displayUnit} dpi={printDpi(currentAsset(selectedImage), selected.width_mm, selected.height_mm)}
-              onUpdate={(patch) => studio.updateElement(selected.id, patch)}
-              onDelete={() => studio.deleteElement(selected.id)}
-              onDuplicate={() => studio.duplicateElement(selected.id)}
-              onRestack={(direction) => studio.restack(selected.id, direction)}
-            />
-          )}
-          {mode === 'free' && !selected && (picked.length > 0 ? (
-            <PickPanel images={picked} sizes={studio.sizes} unit={displayUnit} busy={busy !== null} onSizes={studio.setSizes} onPlace={() => void placePicked()} />
-          ) : (
-            <p className="hint print-start">
-              {placed.length ? 'Drag a picture on the page to move it. Click it to change its size, quality or colour.' : 'Select pictures on the left. Then set their size and quality, and put them on the page.'}
-            </p>
-          ))}
-          {mode === 'passport' && !selected && (
-            <PassportPanel images={picked} settings={studio.passport} page={page} onChange={studio.setPassport} onMake={makePassport} />
-          )}
-          {targets.length > 0 && (
-            <QualityPanel
-              images={targets} progress={progress}
-              onQuality={(quality) => void enhance(targets, (image) => ({ ...settingsOf(image), quality }))}
-              onAutoColor={(on) => void enhance(targets, (image) => ({ ...settingsOf(image), ...(on ? AUTO_COLOR : NO_COLOR) }))}
-              onAdjust={() => setEnhancing(targets[0].id)}
-            />
-          )}
-          {mode === 'free' && placed.length > 0 && !picked.length && (
-            <SavePaperPanel pictures={placed.length} pages={pages.length} pieces={pieces.length} busy={busy === 'place' ? null : busy} onPack={(c) => void pack(c)} onShrink={(c) => void shrink(c)} />
-          )}
-          <PiecesPanel
-            doc={doc} pieces={pieces}
-            onMark={(on) => (on ? studio.numberPages([doc.id]) : studio.updatePage({ cut: undefined }))}
-            onPrinted={() => saveStrips([doc])} onUse={usePiece}
-            onThrowAway={(piece) => { announce(`${pieceName(piece.number)} removed`); studio.deletePiece(piece.number); }}
-          />
-          <PagePanel
-            doc={doc} unit={displayUnit} pieces={pieces} onUnit={studio.setUnit} onPiece={usePiece}
-            onChange={(patch) => (doc.piece ? studio.updatePage({ ...patch, piece: undefined }) : studio.updateLayout(doc.group, patch))}
-          />
-          <section className="panel">
-            <div className="panel-head"><h3>File</h3></div>
-            <label className="field"><span>Name</span>
-              <input type="text" value={doc.name} spellCheck={false} onChange={(e) => studio.updateLayout(doc.group, { name: e.target.value })} />
-            </label>
-            <label className="field"><span>PNG and JPG resolution</span>
-              <select value={doc.exportSettings.dpi} onChange={(e) => studio.updateLayout(doc.group, { exportSettings: { dpi: Number(e.target.value) } })}>
-                {[...new Set([...DPI, doc.exportSettings.dpi])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{d} dpi</option>)}
-              </select>
-            </label>
-          </section>
-        </div>
-        <footer className="inspector-foot">
-          {exportButton('jpg', 'JPG')}
-          {exportButton('png', 'PNG')}
-          {exportButton('pdf', pages.length > 1 ? `PDF, ${pages.length} pages` : 'Download PDF', true)}
-        </footer>
-      </aside>
 
       {enhanceImageItem && (
         <EnhanceDialog
-          key={enhanceImageItem.id} image={enhanceImageItem} others={targets.length - 1}
+          key={enhanceImageItem.id} image={enhanceImageItem} others={adjusting.length - 1}
           progress={progress && progress.done / progress.total}
           onApply={(settings, toAll) => {
-            void enhance(toAll ? targets : [enhanceImageItem], (image) => ({ ...settings, quality: settingsOf(image).quality })).then(() => setEnhancing(null));
+            void enhance(toAll ? images.filter((image) => adjusting.some((item) => item.id === image.id)) : [enhanceImageItem], (image) => ({ ...settings, quality: settingsOf(image).quality })).then(() => setAdjusting([]));
           }}
-          onRemove={() => { onEnhanced(enhanceImageItem.id, null); setEnhancing(null); }}
-          onClose={() => setEnhancing(null)}
+          onRemove={() => { onEnhanced(enhanceImageItem.id, null); setAdjusting([]); }}
+          onClose={() => setAdjusting([])}
         />
+      )}
+
+      {askPages && (
+        <Dialog
+          title={`${askPages.total} photos do not fit on this page`} onClose={() => setAskPages(null)}
+          footer={(
+            <>
+              {onePage && (
+                <button
+                  type="button" className="btn"
+                  onClick={() => { studio.setPassport({ perRow: onePage.perRow }); makePassport({ ...studio.passport, perRow: onePage.perRow }); setAskPages(null); }}
+                >Make them smaller, 1 page</button>
+              )}
+              <button type="button" className="btn btn--primary" onClick={() => { makePassport(); setAskPages(null); }}>Keep the size, {pagesText(askPages.pages)}</button>
+            </>
+          )}
+        >
+          <p>
+            {onePage
+              ? `On one page each photo would be ${Number(onePage.grid.width.toFixed(1))} × ${Number(onePage.grid.height.toFixed(1))} mm, ${onePage.perRow} in a row.`
+              : 'They would get too small on one page.'}
+          </p>
+        </Dialog>
       )}
 
       {confirmDelete && (

@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import { loadSettings, saveSettings } from '../core/storage';
 import { getCell, unpackGrid } from './bitGrid';
-import { MIN_STRIP, blankStrip } from './layout';
-import type { DisplayUnit, PaperPiece, PassportSettings, PrintDocument, PrintElement, PrintMode, PrintSize } from './types';
+import { MIN_STRIP, PAGE_MARGIN_MM, blankStrip } from './layout';
+import type { DisplayUnit, PackSettings, PaperPiece, PassportSettings, PrintDocument, PrintElement, PrintMode, PrintSize } from './types';
 import { createDocument, effectivePageSize } from './units';
 
 const STORAGE_KEY = 'narayan_print_studio';
@@ -21,6 +21,7 @@ interface Saved {
   /** Numbers are never used twice, as they are written on real paper. */
   nextPiece: number;
   passport: PassportSettings;
+  packing: PackSettings;
 }
 
 interface State extends Saved {
@@ -30,6 +31,7 @@ interface State extends Saved {
 const EMPTY: Saved = {
   documents: [], mode: 'free', active: { free: null, passport: null }, displayUnit: 'mm', sizes: {}, pieces: [], nextPiece: 1,
   passport: { width_mm: 35, height_mm: 45, perRow: 6, gap: 1, border: true, copies: 6, counts: {} },
+  packing: { gap: 1, margin: PAGE_MARGIN_MM, turn: true, usePieces: false },
 };
 
 /** Pages as earlier versions saved them. */
@@ -93,11 +95,11 @@ const numbered = (state: State, isPage: (doc: PrintDocument) => boolean): State 
 
 export function usePrintStudio() {
   const [state, setState] = useState<State>(loadState);
-  const { documents, mode, active, displayUnit, selectedId, sizes, pieces, nextPiece, passport } = state;
+  const { documents, mode, active, displayUnit, selectedId, sizes, pieces, nextPiece, passport, packing } = state;
 
   useEffect(
-    () => saveSettings(STORAGE_KEY, { documents, mode, active, displayUnit, sizes, pieces, nextPiece, passport } satisfies Saved),
-    [documents, mode, active, displayUnit, sizes, pieces, nextPiece, passport],
+    () => saveSettings(STORAGE_KEY, { documents, mode, active, displayUnit, sizes, pieces, nextPiece, passport, packing } satisfies Saved),
+    [documents, mode, active, displayUnit, sizes, pieces, nextPiece, passport, packing],
   );
 
   const actions = useMemo(() => {
@@ -135,11 +137,11 @@ export function usePrintStudio() {
         // Open the page with the cutting line: that is where the next step is.
         const marked = numbered(next, (doc) => doc.group === group);
         const strip = marked.documents.find((doc) => doc.group === group && doc.cut && blankStrip(effectivePageSize(doc).height_mm, doc.elements));
-        return strip ? activate(marked, strip.id) : marked;
+        return strip && !select ? activate(marked, strip.id) : marked;
       }),
       restore: (before: Snapshot) => edit((now) => ({ ...now, ...before, selectedId: null })),
       updatePage: (patch: Partial<Pick<PrintDocument, 'page' | 'portrait' | 'piece' | 'cut'>>) => editDocs(isActive, (doc) => ({ ...doc, ...patch })),
-      updateLayout: (group: string, patch: Partial<Pick<PrintDocument, 'name' | 'exportSettings' | 'page' | 'portrait'>>) =>
+      updateLayout: (group: string, patch: Partial<Pick<PrintDocument, 'name' | 'exportSettings' | 'page' | 'portrait' | 'manual'>>) =>
         editDocs((doc) => doc.group === group, (doc) => ({ ...doc, ...patch })),
       numberPages: (ids: string[]) => edit((now) => numbered(now, (doc) => ids.includes(doc.id))),
       /** The page was printed: its paper is used up, and the strip cut off it becomes a new piece. */
@@ -160,6 +162,7 @@ export function usePrintStudio() {
       setUnit: (unit: DisplayUnit) => edit((now) => ({ ...now, displayUnit: unit })),
       setSizes: (patch: Record<string, PrintSize>) => edit((now) => ({ ...now, sizes: { ...now.sizes, ...patch } })),
       setPassport: (patch: Partial<PassportSettings>) => edit((now) => ({ ...now, passport: { ...now.passport, ...patch } })),
+      setPacking: (patch: Partial<PackSettings>) => edit((now) => ({ ...now, packing: { ...now.packing, ...patch } })),
       select: (id: string | null) => edit((now) => {
         const page = id && now.documents.find(holds(id));
         return { ...now, active: page ? { ...now.active, [now.mode]: page.id } : now.active, selectedId: id };
@@ -167,7 +170,7 @@ export function usePrintStudio() {
 
       updateElement: (id: string, patch: ElementPatch) => editDocs(holds(id), (doc) => (
         { ...doc, elements: doc.elements.map((el) => (el.id === id ? { ...el, ...patch } : el)) })),
-      /** Carry a picture over to another page. */
+      /** Carry a picture over to another page. On the same page it only changes. */
       moveToPage: (id: string, pageId: string, patch: ElementPatch) => edit((now) => {
         const el = now.documents.find(holds(id))?.elements.find((e) => e.id === id);
         if (!el) return now;
@@ -207,7 +210,7 @@ export function usePrintStudio() {
   const doc = documents.find((d) => d.id === active[mode])!;
   const pages = documents.filter((d) => d.group === doc.group);
   return {
-    documents, active, pages, doc, mode, displayUnit, sizes, pieces, nextPiece, passport, ...actions,
+    documents, active, pages, doc, mode, displayUnit, sizes, pieces, nextPiece, passport, packing, ...actions,
     selected: pages.flatMap((page) => page.elements).find((el) => el.id === selectedId) ?? null,
   };
 }

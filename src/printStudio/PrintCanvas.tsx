@@ -28,14 +28,17 @@ interface Props {
   onSelect: (id: string | null) => void;
   onUpdate: (id: string, patch: Partial<Omit<PrintElement, 'id'>>) => void;
   onDelete: (id: string) => void;
-  /** A picture was dragged onto another page. */
-  onMoveToPage: (id: string, pageId: string, at: { x_mm: number; y_mm: number }) => void;
+  /** A picture was moved, turned or resized by hand and let go, perhaps over another page. */
+  onSettle: (id: string, over: { pageId: string; x_mm: number; y_mm: number } | null) => void;
+  /** Dragging began or ended. */
+  onPlacing: (on: boolean) => void;
   onDropImage: (imageId: string, x_mm: number, y_mm: number) => void;
 }
 
-export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate, onDelete, onMoveToPage, onDropImage }: Props) {
+export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate, onDelete, onSettle, onPlacing, onDropImage }: Props) {
   const pageRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
+  const moved = useRef(false);
   const [dropping, setDropping] = useState(false);
   const { width_mm, height_mm } = effectivePageSize(doc);
   const pxPerMm = PX_PER_MM * zoom;
@@ -51,6 +54,7 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
     e.stopPropagation();
     e.currentTarget.setPointerCapture(e.pointerId);
     drag.current = { kind, el, ...at(e) };
+    moved.current = false;
     onSelect(el.id);
   };
 
@@ -60,6 +64,10 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
     e.stopPropagation();
     const { x, y } = at(e);
     const { kind, el } = now;
+    // A click with a shaky hand is still a click.
+    if (!moved.current && Math.hypot(x - now.x, y - now.y) * pxPerMm < 3) return;
+    if (!moved.current) onPlacing(true);
+    moved.current = true;
     if (kind === 'move') onUpdate(el.id, { x_mm: el.x_mm + x - now.x, y_mm: el.y_mm + y - now.y });
     else if (kind === 'rotate') {
       let angle = el.rotation_deg + angleTo(el, x, y) - angleTo(el, now.x, now.y);
@@ -71,11 +79,20 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
   const drop = (e: React.PointerEvent) => {
     const now = drag.current;
     drag.current = null;
-    if (now?.kind !== 'move') return;
+    onPlacing(false);
+    if (!now || !moved.current) return;
+    if (now.kind !== 'move') {
+      onSettle(now.el.id, null);
+      return;
+    }
     const over = document.elementsFromPoint(e.clientX, e.clientY).find((el): el is HTMLElement => el instanceof HTMLElement && !!el.dataset.page);
-    if (!over || over === pageRef.current) return;
+    if (!over || over === pageRef.current) {
+      onSettle(now.el.id, null);
+      return;
+    }
     const rect = over.getBoundingClientRect();
-    onMoveToPage(now.el.id, over.dataset.page!, {
+    onSettle(now.el.id, {
+      pageId: over.dataset.page!,
       x_mm: (e.clientX - rect.left) / pxPerMm - (now.x - now.el.x_mm), y_mm: (e.clientY - rect.top) / pxPerMm - (now.y - now.el.y_mm),
     });
   };
@@ -84,7 +101,7 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
     onPointerDown: (e: React.PointerEvent) => start(e, kind, el),
     onPointerMove: move,
     onPointerUp: drop,
-    onPointerCancel: () => { drag.current = null; },
+    onPointerCancel: drop,
   });
 
   const onKeyDown = (e: React.KeyboardEvent, el: PrintElement) => {
@@ -127,7 +144,6 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
       {cut && (
         <div className="page-cut" style={{ top: cut.y * pxPerMm, height: cut.height * pxPerMm }}>
           <span className="page-cut-number" style={{ left: CUT.left * pxPerMm, top: (CUT.below - CUT.text) * pxPerMm, fontSize: CUT.text * pxPerMm }}>{cut.label}</span>
-          <span className="page-cut-note">Cut here. {Math.round(width_mm)} × {Math.floor(cut.height)} mm {doc.cut?.saved ? 'saved' : 'stays blank'}</span>
         </div>
       )}
       {placed.map(({ el, image }) => {
@@ -139,9 +155,10 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
             style={{
               left: el.x_mm * pxPerMm, top: el.y_mm * pxPerMm,
               width: el.width_mm * pxPerMm, height: el.height_mm * pxPerMm,
-              transform: `rotate(${el.rotation_deg}deg)`, zIndex: el.zIndex,
+              transform: `rotate(${el.rotation_deg}deg)`, zIndex: selected ? 9999 : el.zIndex,
             }}
             onFocus={() => onSelect(el.id)} onKeyDown={(e) => onKeyDown(e, el)}
+            onKeyUp={(e) => { if (e.key.startsWith('Arrow')) onSettle(el.id, null); }}
             {...dragProps('move', el)}
           >
             <img

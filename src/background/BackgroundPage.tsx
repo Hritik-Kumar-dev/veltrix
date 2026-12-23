@@ -13,15 +13,9 @@ import { blobToMatte } from '../imaging/pixels';
 import type { Matte } from './matte';
 import { useBackgroundRemoval } from './useBackgroundRemoval';
 import type { RemovalProgress } from './useBackgroundRemoval';
+import { BACKDROPS } from './backdrops';
 import '../styles/background.css';
 
-const BACKDROPS: { label: string; value: string | null }[] = [
-  { label: 'None', value: null },
-  { label: 'White', value: '#ffffff' },
-  { label: 'Light blue', value: '#a9d3f2' },
-  { label: 'Blue', value: '#2f6fbf' },
-  { label: 'Red', value: '#c4242b' },
-];
 const METHODS: { label: string; value: CutMethod; hint: string }[] = [
   { label: 'Auto', value: 'auto', hint: 'Drawings on a plain background by colour, everything else by its subject' },
   { label: 'Photo', value: 'photo', hint: 'Finds the subject: people, animals, things, busy backgrounds' },

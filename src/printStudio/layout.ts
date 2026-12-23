@@ -2,6 +2,9 @@
 
 import type { PassportSettings, PrintElement, PrintSize } from './types';
 
+/** Most printers cannot reach closer to the edge than this. Can be changed for those that can. */
+export const PAGE_MARGIN_MM = 5;
+
 export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 type Box = Pick<PrintElement, 'x_mm' | 'y_mm' | 'width_mm' | 'height_mm'>;
 
@@ -134,12 +137,26 @@ export function passportGrid({ pageWidth, pageHeight, width, height, perRow, gap
 }
 
 /** Closest to the edge the first passport photo goes. */
-const SHEET_MARGIN_MM = 4;
+export const SHEET_MARGIN_MM = 4;
 
 export const gridFor = (settings: PassportSettings, page: { width_mm: number; height_mm: number }): PassportGrid => passportGrid({
   pageWidth: page.width_mm, pageHeight: page.height_mm, width: settings.width_mm, height: settings.height_mm,
   perRow: settings.perRow, gap: settings.gap, margin: SHEET_MARGIN_MM,
 });
+
+/** How many a page of an exact size takes: never more in a row than really fit. */
+export const pagesNeeded = (first: number, following: number, total: number): number =>
+  (total <= first ? 1 : following ? 1 + Math.ceil((total - first) / following) : Infinity);
+
+/** The largest photos of which `total` fit on one page, or null when they would be smaller than a stamp. */
+export function fitOnePage(settings: PassportSettings, page: { width_mm: number; height_mm: number }, total: number): { perRow: number; grid: PassportGrid } | null {
+  for (let perRow = settings.perRow; perRow <= 20; perRow++) {
+    const grid = gridFor({ ...settings, perRow }, page);
+    if (grid.width < 15) return null;
+    if (grid.slots.length >= total) return { perRow, grid };
+  }
+  return null;
+}
 
 export const countOf = (settings: PassportSettings, id: string): number => settings.counts[id] ?? settings.copies;
 

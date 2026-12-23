@@ -1,4 +1,4 @@
-.print { display: grid; grid-template-columns: 216px minmax(0, 1fr) 304px; min-height: 0; }
+.print { display: grid; grid-template-columns: 216px 296px minmax(0, 1fr); min-height: 0; }
 
 .tray { display: flex; flex-direction: column; gap: 6px; min-height: 0; padding: 9px 12px 0; border-right: 1px solid var(--line); background: var(--panel); }
 .tray-list { display: grid; flex: 1; grid-template-columns: 1fr 1fr; align-content: start; gap: 8px; min-height: 0; margin: 6px -12px 0; padding: 2px 12px 16px; overflow-y: auto; }
@@ -11,7 +11,9 @@
 .tray-item[aria-pressed='true']::after { content: '✓'; position: absolute; top: 5px; left: 5px; display: grid; place-items: center; width: 19px; height: 19px; border-radius: 5px; background: var(--accent); color: #1a1204; font-size: 12px; font-weight: 700; }
 .tray-times { position: absolute; right: 5px; bottom: 5px; padding: 1px 6px; border-radius: 5px; background: rgb(0 0 0 / 0.72); color: #fff; font-size: 11.5px; pointer-events: none; }
 
-.print-work { display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--stage); }
+/* Settings stand right beside the pictures they belong to. */
+.print .inspector { border: 0; border-right: 1px solid var(--line); }
+.print-work { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--stage); }
 .print-head { display: flex; align-items: center; gap: 4px; padding: 7px 10px; }
 .print-head select { width: 132px; margin: 0 4px 0 8px; }
 .print-mode { flex: none; }
@@ -53,10 +55,26 @@
 .pages[data-many] .page { box-shadow: none; }
 .pages[data-many] .sheet[data-active] .page { box-shadow: 0 0 0 2px var(--accent); }
 
-/* The rest below the line stays blank: grey it a little on screen only. */
-.page-cut { position: absolute; left: 0; width: 100%; border-top: 1.5px dashed #444; background: repeating-linear-gradient(135deg, rgb(0 0 0 / 0.05) 0 6px, transparent 6px 14px); color: #444; pointer-events: none; }
+.page-cut { position: absolute; left: 0; width: 100%; border-top: 1.5px dashed #444; color: #444; pointer-events: none; }
 .page-cut-number { position: absolute; font-family: Arial, sans-serif; line-height: 1.15; }
-.page-cut-note { position: absolute; top: 50%; left: 50%; padding: 4px 10px; translate: -50% -50%; border-radius: 6px; background: #fff; font-size: 12.5px; white-space: nowrap; }
+
+/* ── The card beside a picture on the page ───────────────────────── */
+
+.picture-card { position: absolute; top: 0; left: 0; z-index: 5; display: grid; gap: 11px; width: 268px; max-height: calc(100% - 16px); padding: 10px 14px 14px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 14px 44px rgb(0 0 0 / 0.6); }
+.card-head { display: flex; align-items: center; margin-right: -6px; }
+.card-name { flex: 1; min-width: 0; margin-right: 4px; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.card-head .icon-btn { width: 29px; height: 30px; }
+.card-more summary { width: fit-content; color: var(--text-2); font-size: 13px; cursor: pointer; }
+.card-more .field-row { margin-top: 8px; }
+.card-more input { padding-inline: 7px; }
+
+.picture-tools { display: grid; gap: 9px; }
+.tool-head { display: flex; justify-content: space-between; gap: 8px; color: var(--text-3); font-size: 12.5px; }
+.tool-busy { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); }
+.tool-backdrop { display: grid; gap: 7px; }
+.picture-tools .swatch { width: 30px; height: 30px; }
+.picture-tools .field-row .btn { padding-inline: 8px; }
+
 
 /* ── Choosing sizes ──────────────────────────────────────────────── */
 
@@ -96,7 +114,7 @@
 }
 
 @media (max-width: 1080px) {
-  .print { grid-template-columns: 168px minmax(0, 1fr) 280px; }
+  .print { grid-template-columns: 150px 264px minmax(0, 1fr); }
 }
 
 @media (max-width: 820px) {
@@ -108,4 +126,9 @@
   .tray-bar { gap: 8px; }
   .print-head { flex-wrap: wrap; }
   .print-work { flex: none; height: max(380px, 62dvh); }
+  /* While choosing sizes the settings follow the pictures, otherwise the page does. */
+  .print .inspector { order: 1; border: 0; }
+  .print[data-picking] .inspector { order: 0; }
+  .print .inspector-foot { z-index: 6; }
+  .picture-card { position: fixed; top: auto !important; bottom: 74px; left: 8px !important; z-index: 7; width: calc(100vw - 16px); max-height: 46dvh; }
 }
