@@ -9,6 +9,10 @@
 
 import { countCells, emptyGrid, growGrid, stamp, turnGrid } from './bitGrid.ts';
 import type { BitGrid } from './bitGrid.ts';
+import { makePose, shiftedShape } from './pose.ts';
+import type { Pose } from './pose.ts';
+import { squeeze } from './squeeze.ts';
+import type { Spot } from './squeeze.ts';
 
 export interface NestItem {
   id: string;
@@ -17,6 +21,11 @@ export interface NestItem {
   height: number;
   /** Cells of ceil(width) × ceil(height) that the picture covers. Items of one look share one grid. */
   outline: BitGrid;
+  /**
+   * The outline at angles between 0 and 90 degrees, each with the picture's centre in the middle of
+   * its cells. Used, with their quarter turns, when pictures may be turned.
+   */
+  angled?: { rotation: number; outline: BitGrid }[];
 }
 
 export interface NestSheet {
@@ -31,10 +40,12 @@ export interface NestOptions {
   gap: number;
   /** Strip along the page edge that stays empty, in mm. */
   margin: number;
-  /** Pictures may be turned by quarter turns. */
+  /** Pictures may be turned. */
   turn: boolean;
   /** How long to look for something better. */
   budgetMs: number;
+  /** Another seed tries other orders, for searching in several workers at once. */
+  seed?: number;
 }
 
 export interface Placement {
@@ -53,47 +64,14 @@ export interface NestResult {
   tooLarge: string[];
   /** Orders tried. */
   tries: number;
-}
-
-interface Pose {
-  /** Unique per outline and rotation. */
-  key: number;
-  rotation: number;
-  shape: BitGrid;
-  /** The outline with the gap around it: what others must stay out of. */
-  grown: BitGrid;
-  pad: number;
-  /** The picture's centre within the cells. */
-  cx: number;
-  cy: number;
-  /** The outline moved right by 0 to 31 cells, made when first needed. */
-  shifted: (BitGrid | undefined)[];
-  /** Rows in the order that finds overlaps soonest. */
-  rows: Int32Array;
+  /** What to compare results by, most important first. Less is better. */
+  score: [pages: number, used: number, rest: number];
 }
 
 interface Kind {
   area: number;
   long: number;
   poses: Pose[];
-}
-
-/** Rows from coarse to fine: the middle first, then the quarters, and so on. */
-function rowOrder(height: number): Int32Array {
-  const seen = new Set<number>();
-  for (let step = height / 2; step >= 0.5; step /= 2) for (let y = step; y < height; y += step) seen.add(Math.floor(y));
-  for (let y = 0; y < height; y++) seen.add(y);
-  return Int32Array.from(seen);
-}
-
-function shiftedShape(pose: Pose, shift: number): BitGrid {
-  let moved = pose.shifted[shift];
-  if (!moved) {
-    moved = emptyGrid(pose.shape.width + shift, pose.shape.height);
-    stamp(moved, pose.shape, shift, 0);
-    pose.shifted[shift] = moved;
-  }
-  return moved;
 }
 
 function overlaps(page: BitGrid, pose: Pose, x: number, y: number): boolean {
@@ -167,7 +145,8 @@ function makeKinds(items: NestItem[], { gap, turn }: NestOptions): Map<string, K
   const kinds = new Map<BitGrid, Map<string, Kind>>();
   const byItem = new Map<string, Kind>();
   let key = 0;
-  for (const { id, width, height, outline } of items) {
+  const poseOf = (shape: BitGrid, rotation: number, cx: number, cy: number) => makePose(key++, shape, rotation, cx, cy, gap);
+  for (const { id, width, height, outline, angled = [] } of items) {
     const sizes = kinds.get(outline) ?? new Map<string, Kind>();
     kinds.set(outline, sizes);
     const size = `${width}x${height}`;
@@ -175,14 +154,14 @@ function makeKinds(items: NestItem[], { gap, turn }: NestOptions): Map<string, K
     if (!kind) {
       const { width: w, height: h } = outline;
       const centres = [[width / 2, height / 2], [h - height / 2, width / 2], [w - width / 2, h - height / 2], [height / 2, w - width / 2]];
-      const poses = (turn ? [0, 1, 2, 3] : [0]).map((quarters): Pose => {
-        const shape = turnGrid(outline, quarters);
-        return {
-          key: key++, rotation: quarters === 3 ? -90 : quarters * 90, shape,
-          grown: growGrid(shape, gap), pad: Math.ceil(gap),
-          cx: centres[quarters][0], cy: centres[quarters][1], shifted: [], rows: rowOrder(shape.height),
-        };
-      });
+      const quarters = turn ? [0, 1, 2, 3] : [0];
+      const poses = quarters.map((q) => poseOf(turnGrid(outline, q), q * 90, centres[q][0], centres[q][1]));
+      if (turn) {
+        for (const tilt of angled) for (const q of quarters) {
+          const shape = turnGrid(tilt.outline, q);
+          poses.push(poseOf(shape, tilt.rotation + q * 90, shape.width / 2, shape.height / 2));
+        }
+      }
       kind = { area: countCells(outline), long: Math.max(w, h), poses };
       sizes.set(size, kind);
     }
@@ -191,8 +170,19 @@ function makeKinds(items: NestItem[], { gap, turn }: NestOptions): Map<string, K
   return byItem;
 }
 
+interface Best {
+  spots: Spot[];
+  pages: number;
+  used: number;
+  bottom: number;
+  /** Finer than `bottom`: tells apart layouts of the same length. */
+  rest: number;
+}
+
 export function nest(items: NestItem[], sheets: NestSheet[], blank: NestSheet, options: NestOptions): NestResult {
-  const deadline = performance.now() + options.budgetMs;
+  // Finding a good start takes a third of the time, squeezing it the rest.
+  const began = performance.now();
+  const deadline = began + options.budgetMs / 3;
   const margin = Math.ceil(options.margin);
   const kinds = makeKinds(items, options);
   const start = (sheet: NestSheet): BitGrid => {
@@ -211,17 +201,19 @@ export function nest(items: NestItem[], sheets: NestSheet[], blank: NestSheet, o
   const tooLarge = items.filter((item) => !canPlace(item)).map((item) => item.id);
   const wanted = items.filter(canPlace);
 
-  const next = random(items.length);
-  let best: { placements: Placement[]; pages: number; used: number; bottom: number } | null = null;
+  const next = random(items.length + (options.seed ?? 0) * 7919);
+  let best: Best | null = null;
   let tries = 0;
 
   /** One full layout. Gives up as soon as it is worse than the best so far. */
-  const attempt = (order: Turn[], byBottom: boolean) => {
+  const attempt = (order: Turn[], byBottom: boolean, straight = false) => {
     const pages = given.map((grid) => new Page(grid, margin));
-    const placements: Placement[] = [];
+    const spots: Spot[] = [];
     for (const { item, pose: only } of order) {
       const all = kinds.get(item.id)!.poses;
-      const poses = only === null ? all : [all[only]];
+      // Weighing up every angle for every picture is slow: a few at a time find as good a page sooner.
+      const poses = only !== null ? [all[only]] : straight || all.length <= 4 ? all.slice(0, 4)
+        : [...all.slice(0, 4), ...Array.from({ length: 4 }, () => all[4 + Math.floor(next() * (all.length - 4))])];
       for (let sheet = 0; ; sheet++) {
         if (sheet === pages.length) {
           if (best && sheet + 1 > best.pages) return;
@@ -237,9 +229,9 @@ export function nest(items: NestItem[], sheets: NestSheet[], blank: NestSheet, o
         }
         if (!found) continue;
         page.place(found.pose, found.x, found.y);
-        placements.push({
-          id: item.id, sheet, rotation: found.pose.rotation, cx: found.x + found.pose.cx, cy: found.y + found.pose.cy,
-        });
+        // Already as long as the best, with pictures still to come.
+        if (best && pages.length === best.pages && sheet === pages.length - 1 && page.bottom > best.bottom) return;
+        spots.push({ id: item.id, sheet, pose: found.pose, x: found.x, y: found.y });
         break;
       }
     }
@@ -247,8 +239,12 @@ export function nest(items: NestItem[], sheets: NestSheet[], blank: NestSheet, o
     const filled = pages.filter((page) => page.bottom > 0);
     const used = filled.length;
     const bottom = filled.at(-1)?.bottom ?? 0;
-    if (!best || pages.length < best.pages || (pages.length === best.pages && (used < best.used || (used === best.used && bottom < best.bottom)))) {
-      best = { placements, pages: pages.length, used, bottom };
+    // Between equally long pages, the one with its pictures further up is closer to getting shorter.
+    const last = pages.lastIndexOf(filled.at(-1)!);
+    const heights = spots.filter((p) => p.sheet === last).map((p) => p.y + p.pose.cy);
+    const rest = bottom + (heights.reduce((sum, y) => sum + y, 0) / Math.max(1, heights.length)) * 0.05;
+    if (!best || pages.length < best.pages || (pages.length === best.pages && (used < best.used || (used === best.used && rest < best.rest)))) {
+      best = { spots, pages: pages.length, used, bottom, rest };
       bestOrder = order;
     }
   };
@@ -266,7 +262,7 @@ export function nest(items: NestItem[], sheets: NestSheet[], blank: NestSheet, o
     for (const order of orders) for (const byBottom of [true, false]) {
       // The first layout must be finished however long it takes: there is nothing to fall back on.
       if (best && performance.now() > deadline) break;
-      attempt(order, byBottom);
+      attempt(order, byBottom, true);
       tries++;
     }
     while (wanted.length > 1 && performance.now() < deadline) {
@@ -281,8 +277,8 @@ export function nest(items: NestItem[], sheets: NestSheet[], blank: NestSheet, o
           const [moved] = order.splice(Math.floor(next() * order.length), 1);
           let { pose } = moved;
           if (options.turn && next() < 0.4) {
-            const wish = Math.floor(next() * 5);
-            pose = wish < 4 && fits(moved.item, wish) ? wish : null;
+            const wish = Math.floor(next() * (size(moved.item).poses.length + 1));
+            pose = wish < size(moved.item).poses.length && fits(moved.item, wish) ? wish : null;
           }
           order.splice(Math.floor(next() * (order.length + 1)), 0, { item: moved.item, pose });
         }
@@ -291,5 +287,18 @@ export function nest(items: NestItem[], sheets: NestSheet[], blank: NestSheet, o
       tries++;
     }
   }
-  return { placements: (best as { placements: Placement[] } | null)?.placements ?? [], tooLarge, tries };
+  const found = best as Best | null;
+  if (!found) return { placements: [], tooLarge, tries, score: [0, 0, 0] };
+  const filled = found.pages > given.length || !given.length;
+  const spots = filled && wanted.length > 1 ? squeeze({
+    spots: found.spots, sheets: Array.from({ length: found.pages }, (_, i) => given[i] ?? empty), margin,
+    posesOf: (id) => kinds.get(id)!.poses.filter((pose) => fitting.has(pose)), random: next, deadline: began + options.budgetMs, fixed: given.length,
+  }) : found.spots;
+  const pages = Math.max(...spots.map((p) => p.sheet)) + 1;
+  const last = spots.filter((p) => p.sheet === pages - 1);
+  return {
+    tooLarge, tries,
+    placements: spots.map(({ id, sheet, pose, x, y }) => ({ id, sheet, rotation: pose.rotation, cx: x + pose.cx, cy: y + pose.cy })),
+    score: [pages, new Set(spots.map((p) => p.sheet)).size, Math.max(...last.map((p) => p.y + p.pose.shape.height))],
+  };
 }

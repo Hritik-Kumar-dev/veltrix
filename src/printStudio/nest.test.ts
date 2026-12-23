@@ -98,6 +98,42 @@ describe('nest', () => {
     expect(result.placements.filter((p) => p.sheet === 0).every((p) => p.cy - 45 >= 182)).toBe(true);
   });
 
+  it('tilts pictures without letting them touch or leave the page', () => {
+    // A thin bar, at 0, 30 and 60 degrees.
+    const bar = (deg: number) => {
+      const rad = (deg * Math.PI) / 180;
+      const [c, s] = [Math.cos(rad), Math.sin(rad)];
+      const [w, h] = [Math.ceil(120 * c + 20 * s), Math.ceil(120 * s + 20 * c)];
+      return gridFrom(w, h, (x, y) => [0, 0.5, 1].some((a) => [0, 0.5, 1].some((b) => {
+        const [u, v] = [x + a - w / 2, y + b - h / 2];
+        return Math.abs(u * c + v * s) <= 60 && Math.abs(v * c - u * s) <= 10;
+      })));
+    };
+    const angled = [30, 60].map((rotation) => ({ rotation, outline: bar(rotation) }));
+    const items = copies(9, 120, 20, bar(0)).map((item) => ({ ...item, angled }));
+    const { placements } = nest(items, [], { width: 130, height: 297 }, options);
+    expect(placements).toHaveLength(9);
+    const corners = (p: (typeof placements)[number]) => [[-60, -10], [60, -10], [60, 10], [-60, 10]].map(([u, v]) => {
+      const rad = (p.rotation * Math.PI) / 180;
+      return [p.cx + u * Math.cos(rad) - v * Math.sin(rad), p.cy + u * Math.sin(rad) + v * Math.cos(rad)];
+    });
+    for (const p of placements) for (const [x, y] of corners(p)) {
+      expect(x).toBeGreaterThanOrEqual(5 - 1e-6);
+      expect(x).toBeLessThanOrEqual(125 + 1e-6);
+      expect(y).toBeGreaterThanOrEqual(5 - 1e-6);
+      expect(y).toBeLessThanOrEqual(292 + 1e-6);
+    }
+    // Two rectangles are apart when some side of one has the other wholly beyond it.
+    const apart = (a: number[][], b: number[][]) => [a, b].some((shape) => shape.some((from, i) => {
+      const to = shape[(i + 1) % 4];
+      const beyond = ([x, y]: number[]) => (to[1] - from[1]) * (x - from[0]) - (to[0] - from[0]) * (y - from[1]);
+      return (shape === a ? b : a).every((point) => beyond(point) > 0);
+    }));
+    for (const [i, p] of placements.entries()) for (const q of placements.slice(i + 1)) {
+      if (p.sheet === q.sheet) expect(apart(corners(p), corners(q))).toBe(true);
+    }
+  });
+
   it('says which pictures no page can hold', () => {
     const items = [...copies(1, 400, 400, box(400, 400), 'big'), ...copies(1, 50, 50, box(50, 50))];
     const result = nest(items, [], A4, options);
