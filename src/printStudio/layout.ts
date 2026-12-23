@@ -1,6 +1,6 @@
 /** Placing, resizing and rotating things on a page. Pure, in millimetres. */
 
-import type { PrintElement, PrintSize } from './types';
+import type { PassportSettings, PrintElement, PrintSize } from './types';
 
 export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 type Box = Pick<PrintElement, 'x_mm' | 'y_mm' | 'width_mm' | 'height_mm'>;
@@ -55,7 +55,7 @@ export function fitInside(ratio: number, maxWidth: number, maxHeight: number): {
 
 /** Where the picture itself sits in its element: a picture that changed shape since is never stretched. */
 export function pictureBox<T extends PrintElement>(el: T, ratio: number): T {
-  if (!el.lockAspect || Math.abs(el.width_mm / el.height_mm / ratio - 1) < 0.01) return el;
+  if (el.cover || !el.lockAspect || Math.abs(el.width_mm / el.height_mm / ratio - 1) < 0.01) return el;
   const { width, height } = fitInside(ratio, el.width_mm, el.height_mm);
   return {
     ...el, width_mm: width, height_mm: height,
@@ -76,6 +76,9 @@ const DEFAULT_LONGEST = 80;
 export const sizeByLongest = (ratio: number, longest: number): Omit<PrintSize, 'copies'> => (ratio >= 1
   ? { width_mm: longest, height_mm: longest / ratio, fixed: 'width' }
   : { width_mm: longest * ratio, height_mm: longest, fixed: 'height' });
+
+/** Below this, a print looks soft at arm's length. */
+export const LOW_DPI = 150;
 
 /** Pixels per inch at a printed size. */
 export const printDpi = (pixels: { width: number; height: number }, width_mm: number, height_mm: number): number =>
@@ -101,6 +104,77 @@ export function sheetSlots({ pageWidth, pageHeight, width, height, gap, margin }
     y: margin + Math.floor(i / across) * (height + gap),
   }));
 }
+
+export interface PassportSpec extends SheetSpec {
+  perRow: number;
+}
+
+export interface PassportGrid {
+  /** Size the photos really get: smaller than asked when that many do not fit in a row. */
+  width: number;
+  height: number;
+  /** How many fit in a row at the size asked for. */
+  exactPerRow: number;
+  slots: { x: number; y: number }[];
+}
+
+/** Rows of equal photos from the top of the page, so that the rest of it stays in one piece. */
+export function passportGrid({ pageWidth, pageHeight, width, height, perRow, gap, margin }: PassportSpec): PassportGrid {
+  const room = pageWidth - margin * 2;
+  const scale = Math.min(1, (room - (perRow - 1) * gap) / perRow / width);
+  const w = width * scale;
+  const h = height * scale;
+  const down = scale > 0 ? Math.max(0, Math.floor((pageHeight - margin * 2 + gap + 1e-6) / (h + gap))) : 0;
+  return {
+    width: w, height: h, exactPerRow: Math.max(0, Math.floor((room + gap) / (width + gap))),
+    slots: Array.from({ length: perRow * down }, (_, i) => ({
+      x: margin + (i % perRow) * (w + gap), y: margin + Math.floor(i / perRow) * (h + gap),
+    })),
+  };
+}
+
+/** Closest to the edge the first passport photo goes. */
+const SHEET_MARGIN_MM = 4;
+
+export const gridFor = (settings: PassportSettings, page: { width_mm: number; height_mm: number }): PassportGrid => passportGrid({
+  pageWidth: page.width_mm, pageHeight: page.height_mm, width: settings.width_mm, height: settings.height_mm,
+  perRow: settings.perRow, gap: settings.gap, margin: SHEET_MARGIN_MM,
+});
+
+export const countOf = (settings: PassportSettings, id: string): number => settings.counts[id] ?? settings.copies;
+
+/** The part of a picture that fills a box of the given proportions. Cuts less from the top, where heads are. */
+export function coverCrop(width: number, height: number, ratio: number): { x: number; y: number; width: number; height: number } {
+  if (width / height > ratio) {
+    const w = height * ratio;
+    return { x: (width - w) / 2, y: 0, width: w, height };
+  }
+  const h = width / ratio;
+  return { x: 0, y: (height - h) * COVER_TOP, width, height: h };
+}
+
+export const COVER_TOP = 0.3;
+
+/** Lowest point that anything on the page reaches. */
+export const contentBottom = (elements: (Box & { rotation_deg?: number })[]): number => Math.max(0, ...elements.map((el) => {
+  const rad = ((el.rotation_deg ?? 0) * Math.PI) / 180;
+  const half = (Math.abs(el.width_mm * Math.sin(rad)) + Math.abs(el.height_mm * Math.cos(rad))) / 2;
+  return el.y_mm + el.height_mm / 2 + half;
+}));
+
+/** From the pictures to the cutting line. */
+const CUT_GAP = 2;
+/** A narrower strip is not worth keeping, and most printers cannot feed it. */
+export const MIN_STRIP = 40;
+
+/** Where to cut off the blank rest of a page, or null when too little is left. */
+export function blankStrip(pageHeight: number, elements: PrintElement[]): { y: number; height: number } | null {
+  if (!elements.length) return null;
+  const y = contentBottom(elements) + CUT_GAP;
+  return pageHeight - y >= MIN_STRIP ? { y, height: pageHeight - y } : null;
+}
+
+export const pieceName = (number: number): string => `P-${String(number).padStart(3, '0')}`;
 
 /**
  * Where pdf-lib must draw a rotated image, in the units given. PDF measures up from the bottom and

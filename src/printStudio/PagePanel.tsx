@@ -1,5 +1,6 @@
-import type { DisplayUnit, PagePreset, PrintDocument } from './types';
+import type { DisplayUnit, PagePreset, PaperPiece, PrintDocument } from './types';
 import { NumberField } from '../components/NumberField';
+import { pieceName } from './layout';
 import { DISPLAY_UNITS, PAGE_PRESETS, displayToMm, effectivePageSize, formatLength, mmToDisplay } from './units';
 
 interface Props {
@@ -7,13 +8,15 @@ interface Props {
   unit: DisplayUnit;
   onUnit: (unit: DisplayUnit) => void;
   onChange: (patch: Partial<Pick<PrintDocument, 'page' | 'portrait'>>) => void;
+  onPiece: (piece: PaperPiece) => void;
+  pieces: PaperPiece[];
 }
 
-export function PagePanel({ doc, unit, onUnit, onChange }: Props) {
+export function PagePanel({ doc, unit, pieces, onUnit, onChange, onPiece }: Props) {
   const { page, portrait } = doc;
   const size = effectivePageSize(doc);
-  /** A sheet that went through the printer has the size it has. */
-  const locked = doc.used !== undefined;
+  /** A real piece of paper has the size it has. */
+  const locked = doc.piece !== undefined;
 
   const choose = (name: PagePreset) =>
     onChange({ page: name === 'Custom' ? { ...page, name } : { ...PAGE_PRESETS[name] } });
@@ -21,13 +24,26 @@ export function PagePanel({ doc, unit, onUnit, onChange }: Props) {
   return (
     <section className="panel">
       <div className="panel-head">
-        <h3>Page</h3>
+        <h3>Paper</h3>
         <span className="data panel-value">{formatLength(size.width_mm, unit)} × {formatLength(size.height_mm, unit)} {unit}</span>
       </div>
       <label className="field"><span>Size</span>
-        <select value={page.name} disabled={locked} onChange={(e) => choose(e.target.value as PagePreset)}>
+        <select
+          value={doc.piece ?? page.name}
+          onChange={(e) => {
+            const piece = pieces.find((p) => String(p.number) === e.target.value);
+            if (piece) onPiece(piece);
+            else choose(e.target.value as PagePreset);
+          }}
+        >
           {Object.keys(PAGE_PRESETS).map((name) => <option key={name}>{name}</option>)}
           <option>Custom</option>
+          {(pieces.length > 0 || locked) && (
+            <optgroup label="Saved paper">
+              {locked && !pieces.some((p) => p.number === doc.piece) && <option value={doc.piece}>{pieceName(doc.piece!)}, used up</option>}
+              {pieces.map((p) => <option key={p.number} value={p.number}>{pieceName(p.number)}, {formatLength(p.width_mm, unit)} × {formatLength(p.height_mm, unit)} {unit}</option>)}
+            </optgroup>
+          )}
         </select>
       </label>
       {page.name === 'Custom' && !locked && (

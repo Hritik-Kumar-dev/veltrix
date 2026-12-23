@@ -1,4 +1,4 @@
-import type { DisplayUnit, PageSize, PagePreset, PrintDocument } from './types';
+import type { DisplayUnit, PageSize, PagePreset, PrintDocument, PrintMode } from './types';
 
 export const PAGE_PRESETS: Record<Exclude<PagePreset, 'Custom'>, PageSize> = {
   A4: { name: 'A4', width_mm: 210, height_mm: 297 },
@@ -24,9 +24,12 @@ export function effectivePageSize({ page, portrait }: PrintDocument): { width_mm
     : { width_mm: page.height_mm, height_mm: page.width_mm };
 }
 
-export function createDocument(name: string): PrintDocument {
+export function createDocument(name: string, mode: PrintMode = 'free'): PrintDocument {
+  const id = crypto.randomUUID();
   return {
-    id: crypto.randomUUID(),
+    id,
+    group: id,
+    mode,
     name,
     page: { ...PAGE_PRESETS.A4 },
     portrait: true,

@@ -1,7 +1,7 @@
 import { ArrowDown, ArrowUp, Copy, Trash2 } from 'lucide-react';
 import type { DisplayUnit, PrintElement } from './types';
 import { NumberField } from '../components/NumberField';
-import { LOW_DPI } from './ArrangePanel';
+import { LOW_DPI } from './layout';
 import { displayToMm, mmToDisplay } from './units';
 
 interface Props {

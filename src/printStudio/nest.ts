@@ -212,7 +212,7 @@ export function nest(items: NestItem[], sheets: NestSheet[], blank: NestSheet, o
   const wanted = items.filter(canPlace);
 
   const next = random(items.length);
-  let best: { placements: Placement[]; pages: number; bottom: number } | null = null;
+  let best: { placements: Placement[]; pages: number; used: number; bottom: number } | null = null;
   let tries = 0;
 
   /** One full layout. Gives up as soon as it is worse than the best so far. */
@@ -243,9 +243,12 @@ export function nest(items: NestItem[], sheets: NestSheet[], blank: NestSheet, o
         break;
       }
     }
-    const { bottom } = pages[pages.length - 1];
-    if (!best || pages.length < best.pages || (pages.length === best.pages && bottom < best.bottom)) {
-      best = { placements, pages: pages.length, bottom };
+    // Sheets handed in may stay empty.
+    const filled = pages.filter((page) => page.bottom > 0);
+    const used = filled.length;
+    const bottom = filled.at(-1)?.bottom ?? 0;
+    if (!best || pages.length < best.pages || (pages.length === best.pages && (used < best.used || (used === best.used && bottom < best.bottom)))) {
+      best = { placements, pages: pages.length, used, bottom };
       bestOrder = order;
     }
   };

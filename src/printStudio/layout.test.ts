@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { rotateAround } from '../autoCrop/geometry.ts';
-import { pdfPlacement, pictureBox, printDpi, resizeElement, resolveSize, sheetSlots } from './layout.ts';
+import {
+  blankStrip, coverCrop, passportGrid, pdfPlacement, pictureBox, printDpi, resizeElement, resolveSize, sheetSlots,
+} from './layout.ts';
 import type { ResizeHandle } from './layout.ts';
 import type { PrintElement } from './types.ts';
 
@@ -67,5 +69,44 @@ describe('printed sizes', () => {
 
   it('knows how sharp a print will be', () => {
     expect(printDpi({ width: 300, height: 600 }, 25.4, 50.8)).toBe(300);
+  });
+});
+
+describe('passport sheets', () => {
+  const a4 = { pageWidth: 210, pageHeight: 297, gap: 1, margin: 4 };
+
+  it('fits six in a row across an A4 page by making them a little smaller', () => {
+    const { width, height, exactPerRow, slots } = passportGrid({ ...a4, width: 35, height: 45, perRow: 6 });
+    expect(width).toBeCloseTo(32.83, 2);
+    expect(width / height).toBeCloseTo(35 / 45, 6);
+    expect(exactPerRow).toBe(5);
+    expect(slots[5].x + width).toBeCloseTo(206, 6);
+    expect(slots[6]).toEqual({ x: 4, y: 4 + height + 1 });
+  });
+
+  it('keeps the exact size when that many fit', () => {
+    const { width, height, slots } = passportGrid({ ...a4, width: 35, height: 45, perRow: 5 });
+    expect([width, height]).toEqual([35, 45]);
+    expect(slots).toHaveLength(30);
+  });
+
+  it('crops to fill, less from the top than from the bottom', () => {
+    const crop = coverCrop(300, 500, 0.75);
+    expect(crop).toMatchObject({ x: 0, width: 300, height: 400 });
+    expect(crop.y).toBeCloseTo(30, 6);
+    expect(coverCrop(500, 300, 1)).toEqual({ x: 100, y: 0, width: 300, height: 300 });
+  });
+});
+
+describe('the blank rest of a page', () => {
+  it('starts below the lowest picture, turned ones included', () => {
+    const flat = { ...el, x_mm: 20, y_mm: 10, width_mm: 100, height_mm: 50 };
+    expect(blankStrip(297, [flat])).toEqual({ y: 62, height: 235 });
+    expect(blankStrip(297, [{ ...flat, rotation_deg: 90 }])!.y).toBeCloseTo(87, 6);
+  });
+
+  it('is nothing on an empty page or when too little is left', () => {
+    expect(blankStrip(297, [])).toBeNull();
+    expect(blankStrip(297, [{ ...el, y_mm: 220 }])).toBeNull();
   });
 });

@@ -1,12 +1,11 @@
 import { useRef, useState } from 'react';
 import type { ImageItem } from '../types';
 import { currentAsset } from '../types';
-import { angleTo, resizeElement } from './layout';
+import { COVER_TOP, angleTo, resizeElement } from './layout';
 import type { ResizeHandle } from './layout';
-import { placedElements } from './renderPage';
+import { CUT, cutLine, placedElements } from './renderPage';
 import type { PrintDocument, PrintElement } from './types';
 import { PX_PER_MM, effectivePageSize } from './units';
-import { UsedPaper } from './UsedPaper';
 
 const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 export const TRAY_TYPE = 'application/x-veltrix-image';
@@ -29,10 +28,12 @@ interface Props {
   onSelect: (id: string | null) => void;
   onUpdate: (id: string, patch: Partial<Omit<PrintElement, 'id'>>) => void;
   onDelete: (id: string) => void;
+  /** A picture was dragged onto another page. */
+  onMoveToPage: (id: string, pageId: string, at: { x_mm: number; y_mm: number }) => void;
   onDropImage: (imageId: string, x_mm: number, y_mm: number) => void;
 }
 
-export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate, onDelete, onDropImage }: Props) {
+export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate, onDelete, onMoveToPage, onDropImage }: Props) {
   const pageRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const [dropping, setDropping] = useState(false);
@@ -67,10 +68,22 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
     } else onUpdate(el.id, resizeElement(el, kind, x - now.x, y - now.y));
   };
 
+  const drop = (e: React.PointerEvent) => {
+    const now = drag.current;
+    drag.current = null;
+    if (now?.kind !== 'move') return;
+    const over = document.elementsFromPoint(e.clientX, e.clientY).find((el): el is HTMLElement => el instanceof HTMLElement && !!el.dataset.page);
+    if (!over || over === pageRef.current) return;
+    const rect = over.getBoundingClientRect();
+    onMoveToPage(now.el.id, over.dataset.page!, {
+      x_mm: (e.clientX - rect.left) / pxPerMm - (now.x - now.el.x_mm), y_mm: (e.clientY - rect.top) / pxPerMm - (now.y - now.el.y_mm),
+    });
+  };
+
   const dragProps = (kind: DragKind, el: PrintElement) => ({
     onPointerDown: (e: React.PointerEvent) => start(e, kind, el),
     onPointerMove: move,
-    onPointerUp: () => { drag.current = null; },
+    onPointerUp: drop,
     onPointerCancel: () => { drag.current = null; },
   });
 
@@ -88,9 +101,12 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
     e.preventDefault();
   };
 
+  const placed = placedElements(doc, images);
+  const cut = cutLine(doc, placed.map(({ el }) => el));
+
   return (
     <div
-      ref={pageRef} className="page" data-dropping={dropping || undefined}
+      ref={pageRef} className="page" data-page={doc.id} data-dropping={dropping || undefined}
       style={{ width: width_mm * pxPerMm, height: height_mm * pxPerMm }}
       onPointerDown={(e) => { if (e.target === e.currentTarget) onSelect(null); }}
       onDragOver={(e) => {
@@ -108,8 +124,13 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
         onDropImage(imageId, x, y);
       }}
     >
-      {doc.used && <UsedPaper used={doc.used} />}
-      {placedElements(doc, images).map(({ el, image }) => {
+      {cut && (
+        <div className="page-cut" style={{ top: cut.y * pxPerMm, height: cut.height * pxPerMm }}>
+          <span className="page-cut-number" style={{ left: CUT.left * pxPerMm, top: (CUT.below - CUT.text) * pxPerMm, fontSize: CUT.text * pxPerMm }}>{cut.label}</span>
+          <span className="page-cut-note">Cut here. {Math.round(width_mm)} × {Math.floor(cut.height)} mm {doc.cut?.saved ? 'saved' : 'stays blank'}</span>
+        </div>
+      )}
+      {placed.map(({ el, image }) => {
         const selected = el.id === selectedId;
         return (
           <div
@@ -123,7 +144,10 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
             onFocus={() => onSelect(el.id)} onKeyDown={(e) => onKeyDown(e, el)}
             {...dragProps('move', el)}
           >
-            <img src={currentAsset(image).url} alt="" draggable={false} />
+            <img
+              src={currentAsset(image).url} alt="" draggable={false} data-border={el.border || undefined}
+              style={el.cover ? { objectFit: 'cover', objectPosition: `50% ${COVER_TOP * 100}%` } : undefined}
+            />
             {selected && (
               <>
                 {HANDLES.map((h) => <span key={h} className={`placed-handle placed-handle--${h}`} {...dragProps(h, el)} />)}

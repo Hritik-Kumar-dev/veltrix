@@ -5,9 +5,9 @@ import { NumberInput } from '../components/NumberField';
 import { pixelsToCanvas, readPixels, sizeWithin } from '../imaging/pixels';
 import { plainAsset } from '../types';
 import type { EnhanceSettings, ImageItem } from '../types';
-import { NO_COLOR, correct, isNeutral, measureLevels } from './color';
+import { AUTO_COLOR, NO_COLOR, correct, isNeutral, measureLevels } from './color';
 import type { ColorSettings, Levels, Pixels } from './color';
-import { AUTO_ENHANCE } from './enhanceImage';
+import { settingsOf } from './enhanceImage';
 
 const SLIDERS: { key: Exclude<keyof ColorSettings, 'auto'>; label: string; min: number }[] = [
   { key: 'brightness', label: 'Brightness', min: -100 },
@@ -32,7 +32,7 @@ interface Props {
 export function EnhanceDialog({ image, progress, others, onApply, onRemove, onClose }: Props) {
   const asset = plainAsset(image);
   const [settings, setSettings] = useState<EnhanceSettings>(
-    image.enhanced?.settings ?? { ...AUTO_ENHANCE, enlarge: Math.max(asset.width, asset.height) < 1000 },
+    () => (image.enhanced ? settingsOf(image) : { ...settingsOf(image), ...AUTO_COLOR }),
   );
   const [toAll, setToAll] = useState(false);
   const [original, setOriginal] = useState(false);
@@ -60,11 +60,11 @@ export function EnhanceDialog({ image, progress, others, onApply, onRemove, onCl
   }, [source, settings, original]);
 
   const set = (patch: Partial<EnhanceSettings>) => setSettings((now) => ({ ...now, ...patch }));
-  const nothing = isNeutral(settings) && !settings.enlarge;
+  const nothing = isNeutral(settings) && settings.quality === 'original' && !image.enhanced;
 
   return (
     <Dialog
-      title="Improve the picture" wide onClose={() => { if (!busy) onClose(); }}
+      title="Light and colour" wide onClose={() => { if (!busy) onClose(); }}
       footer={(
         <>
           {others > 0 && (
@@ -88,8 +88,6 @@ export function EnhanceDialog({ image, progress, others, onApply, onRemove, onCl
         </div>
         <fieldset className="enhance-controls" disabled={busy}>
           <label className="check"><input type="checkbox" checked={settings.auto} onChange={(e) => set({ auto: e.target.checked })} /> Correct light and colour</label>
-          <label className="check"><input type="checkbox" checked={settings.enlarge} onChange={(e) => set({ enlarge: e.target.checked })} /> Redraw fine detail</label>
-          <p className="hint">Redrawing gives small or blurry pictures four times the pixels. It shows after you apply it.</p>
           {SLIDERS.map(({ key, label, min }) => (
             <div key={key} className="slider">
               <span>{label}</span>
@@ -97,7 +95,7 @@ export function EnhanceDialog({ image, progress, others, onApply, onRemove, onCl
               <input type="range" aria-label={label} min={min} max={100} value={settings[key]} onChange={(e) => set({ [key]: Number(e.target.value) })} />
             </div>
           ))}
-          <button type="button" className="chip-btn" onClick={() => setSettings((now) => ({ ...NO_COLOR, enlarge: now.enlarge }))}><RotateCcw size={13} /> Reset sliders</button>
+          <button type="button" className="chip-btn" onClick={() => setSettings((now) => ({ ...now, ...NO_COLOR }))}><RotateCcw size={13} /> Reset sliders</button>
         </fieldset>
       </div>
     </Dialog>

@@ -24,19 +24,50 @@ export interface PrintElement {
   lockAspect: boolean;
   /** Higher is on top. */
   zIndex: number;
-  /** Pictures arranged in one go, possibly over several pages, share this. */
-  batch?: string;
+  /** Fill the box and crop what sticks out, as for ID photos. */
+  cover?: boolean;
+  /** A thin line around it to cut along. */
+  border?: boolean;
 }
 
+/** Free layouts and passport sheets are kept apart. */
+export type PrintMode = 'free' | 'passport';
+
+/** One page. Pages of one layout share `group` and print as one file. */
 export interface PrintDocument {
   id: string;
+  group: string;
+  mode: PrintMode;
   name: string;
   page: PageSize;
   portrait: boolean;
   elements: PrintElement[];
   exportSettings: { dpi: number };
-  /** Paper that is printed already, as a packed grid of 1 mm cells. */
-  used?: string;
+  /** Number of the saved piece of paper this page is printed on. */
+  piece?: number;
+  /** Mark where to cut off the blank rest, and the number that rest is saved under. */
+  cut?: { piece: number; saved?: boolean };
+}
+
+/** The blank rest of a printed page, cut off and kept. */
+export interface PaperPiece {
+  number: number;
+  width_mm: number;
+  height_mm: number;
+  /** ISO date. */
+  savedAt: string;
+}
+
+export interface PassportSettings {
+  width_mm: number;
+  height_mm: number;
+  perRow: number;
+  gap: number;
+  border: boolean;
+  /** Photos of each person, unless `counts` says otherwise. */
+  copies: number;
+  /** By image id. */
+  counts: Record<string, number>;
 }
 
 /** How large a picture is printed, and how often. */

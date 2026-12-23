@@ -32,9 +32,11 @@ export interface Cutout {
   result: ImageAsset;
 }
 
+/** Pixels on the longer side: as they are, up to 1920, or up to 3840. Missing detail is redrawn by a model. */
+export type Quality = 'original' | 'hd' | 'uhd';
+
 export interface EnhanceSettings extends ColorSettings {
-  /** Four times the pixels, with detail redrawn by a model. */
-  enlarge: boolean;
+  quality: Quality;
 }
 
 export interface Enhanced {
