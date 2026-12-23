@@ -158,7 +158,8 @@ export function Run() {
     sheet.style.height = `${sheetTall}px`;
     sheet.style.transform = `translate(${sx}px, ${sy + (1 - arrive) * height * 0.12}px)`;
     const flight = ease(part(printing, 0.06, 0.55));
-    one.style.visibility = now >= STRAIGHTEN[1] ? 'visible' : 'hidden';
+    // Once landed, the first copy takes over: it is drawn at its real size, so it is sharper.
+    one.style.visibility = now >= STRAIGHTEN[1] && flight < 1 ? 'visible' : 'hidden';
     one.style.width = `${wide}px`;
     one.style.height = `${tall}px`;
     one.style.transform = `translate(${mix(l, sx + SLOTS[0].x * mm, flight)}px, ${mix(t, sy + SLOTS[0].y * mm, flight)}px) scale(${mix(1, (grid.width * mm) / wide, flight)})`;
@@ -168,7 +169,7 @@ export function Run() {
       const el = copy as HTMLElement;
       el.style.width = `${grid.width * mm}px`;
       el.style.height = `${grid.height * mm}px`;
-      el.style.opacity = spread > 0 ? '1' : '0';
+      el.style.opacity = flight === 1 ? '1' : '0';
       el.style.transform = `translate(${mix(SLOTS[0].x, slot.x, spread) * mm}px, ${mix(SLOTS[0].y, slot.y, spread) * mm}px)`;
     });
     if (cutRef.current) {
