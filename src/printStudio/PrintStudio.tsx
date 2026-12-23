@@ -78,8 +78,8 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
   const [askPages, setAskPages] = useState<{ total: number; pages: number } | null>(null);
   const removal = useBackgroundRemoval(store);
   /** For work that goes on after pictures or pages changed. */
-  const latest = useRef({ images, pages, group: doc.group });
-  useEffect(() => { latest.current = { images, pages, group: doc.group }; });
+  const latest = useRef({ images, pages, group: doc.group, selectedId: studio.selected?.id ?? null });
+  useEffect(() => { latest.current = { images, pages, group: doc.group, selectedId: studio.selected?.id ?? null }; });
 
   // Zoom: null follows the window so that a whole page is always in view.
   const [chosenZoom, setZoom] = useState<number | null>(null);
@@ -390,7 +390,7 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
     await changesSeen(changed);
     const now = latest.current;
     if (mode !== 'free' || now.pages.some((p) => p.manual)) return;
-    if (now.pages.some((p) => p.elements.some((el) => changed.some((image) => image.id === el.sourceImageId)))) await work('pack', async () => { await pack([]); });
+    if (now.pages.some((p) => p.elements.some((el) => changed.some((image) => image.id === el.sourceImageId)))) await work('pack', async () => { await pack([], packing, latest.current.selectedId); });
   };
 
   /** Changing the background undoes quality and colour, which come after it: do those again. */

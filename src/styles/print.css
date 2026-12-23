@@ -59,7 +59,7 @@
 
 /* ── The card beside a picture on the page ───────────────────────── */
 
-.picture-card { position: absolute; top: 0; left: 0; z-index: 5; display: grid; gap: 11px; width: 268px; max-height: calc(100% - 16px); padding: 10px 14px 14px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 14px 44px rgb(0 0 0 / 0.6); }
+.picture-card { position: absolute; top: 0; left: 0; z-index: 5; display: grid; grid-template-columns: minmax(0, 1fr); gap: 11px; width: 268px; max-height: calc(100% - 16px); padding: 10px 14px 14px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 14px 44px rgb(0 0 0 / 0.6); }
 /* The picture is scrolled out of view. Keeps the keyboard focus, which `visibility` would drop. */
 .picture-card[data-away] { opacity: 0; pointer-events: none; }
 .card-head { display: flex; align-items: center; margin-right: -6px; }
@@ -69,7 +69,7 @@
 .card-more .field-row { margin-top: 8px; }
 .card-more input { padding-inline: 7px; }
 
-.picture-tools { display: grid; gap: 9px; }
+.picture-tools { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
 .tool-head { display: flex; justify-content: space-between; gap: 8px; color: var(--text-3); font-size: 12.5px; }
 .tool-busy { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); }
 .tool-backdrop { display: grid; gap: 7px; }
