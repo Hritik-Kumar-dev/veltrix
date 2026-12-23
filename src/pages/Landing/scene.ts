@@ -4,6 +4,8 @@ export const FORM = { width: 1000, height: 1300 };
 /** Where the photo is glued on: a little crooked, as they are. */
 export const GLUED = { x: 676, y: 196, scale: 0.68, angle: 4 };
 
+export const A4 = { width: 210, height: 297 };
+
 export interface Sitter {
   backdrop: string;
   skin: string;

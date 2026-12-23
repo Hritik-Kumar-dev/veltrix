@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rotateAround } from '../autoCrop/geometry.ts';
 import {
-  blankStrip, coverCrop, passportGrid, pdfPlacement, pictureBox, printDpi, resizeCursor, resizeElement, resolveSize, sheetSlots,
+  blankStrip, coverCrop, passportGrid, pdfPlacement, pictureBox, printDpi, resizeCursor, resizeElement, resolveSize,
 } from './layout.ts';
 import type { ResizeHandle } from './layout.ts';
 import type { PrintElement } from './types.ts';
@@ -42,18 +42,6 @@ describe('page layout', () => {
     expect(placed.x).toBeCloseTo(corner.x);
     expect(placed.y).toBeCloseTo(297 - corner.y);
     expect(placed.rotation).toBeCloseTo(-degrees);
-  });
-
-  it('fits 25 photos of 35 × 45 mm on A4, all within the margin', () => {
-    const slots = sheetSlots({ pageWidth: 210, pageHeight: 297, width: 35, height: 45, gap: 3, margin: 8 });
-    expect(slots).toHaveLength(25);
-    expect(Math.min(...slots.map((s) => s.x))).toBeGreaterThanOrEqual(8);
-    expect(Math.max(...slots.map((s) => s.x + 35))).toBeLessThanOrEqual(202);
-    expect(Math.max(...slots.map((s) => s.y + 45))).toBeLessThanOrEqual(289);
-  });
-
-  it('makes no slots when the photo is larger than the page', () => {
-    expect(sheetSlots({ pageWidth: 100, pageHeight: 100, width: 120, height: 40, gap: 0, margin: 0 })).toEqual([]);
   });
 });
 

@@ -99,28 +99,13 @@ export const LOW_DPI = 150;
 export const printDpi = (pixels: { width: number; height: number }, width_mm: number, height_mm: number): number =>
   Math.round(Math.min(pixels.width / width_mm, pixels.height / height_mm) * 25.4);
 
-export interface SheetSpec {
+export interface PassportSpec {
   pageWidth: number;
   pageHeight: number;
   width: number;
   height: number;
   gap: number;
   margin: number;
-}
-
-/** Top-left corners of a grid of equal photos, row by row, centred across the page. */
-export function sheetSlots({ pageWidth, pageHeight, width, height, gap, margin }: SheetSpec): { x: number; y: number }[] {
-  const across = Math.floor((pageWidth - margin * 2 + gap) / (width + gap));
-  const down = Math.floor((pageHeight - margin * 2 + gap) / (height + gap));
-  if (across < 1 || down < 1) return [];
-  const left = (pageWidth - (across * (width + gap) - gap)) / 2;
-  return Array.from({ length: across * down }, (_, i) => ({
-    x: left + (i % across) * (width + gap),
-    y: margin + Math.floor(i / across) * (height + gap),
-  }));
-}
-
-export interface PassportSpec extends SheetSpec {
   perRow: number;
 }
 
