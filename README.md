@@ -1,6 +1,6 @@
 # VeltriX
 
-Photograph the form, keep the passport photo. VeltriX finds the ID photo in every picture you took, straightens the angle, turns it upright and crops it to size, a whole batch at a time.
+Get any photo ready to print. VeltriX finds the passport photo on a form, straightens it, clears the background and fits it on the page with little waste, one photo or a whole class at a time.
 
 Everything runs in the browser. Photos are never uploaded.
 
