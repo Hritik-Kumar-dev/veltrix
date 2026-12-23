@@ -4,7 +4,7 @@ Photograph the form, keep the passport photo. VeltriX finds the ID photo in ever
 
 Everything runs in the browser. Photos are never uploaded.
 
-**[Open the app](https://veltrix-nine-alpha.vercel.app/editor)**
+**[Open the app](https://veltrix.hritikkumar.me/editor)**
 
 ![The crop screen, with a tilted photo framed and the straightened result beside it](public/app-crop.webp)
 
