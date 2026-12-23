@@ -17,6 +17,8 @@ interface Props {
   tool: TouchTool | null;
   /** Brush width on screen, so zooming in makes for finer work. */
   brush: number;
+  /** How strongly the removed part shows through, 0 to 1, so that it can be seen while correcting. */
+  ghost: number;
   /** Resolves once the change is saved. */
   onTouchUp: (matte: Matte) => Promise<void>;
   children?: React.ReactNode;
@@ -32,7 +34,7 @@ interface Layers {
 }
 
 /** The picture with its background gone, and brushes to correct it. */
-export function CutoutStage({ asset, cutout, tool, brush, onTouchUp, children }: Props) {
+export function CutoutStage({ asset, cutout, tool, brush, ghost, onTouchUp, children }: Props) {
   const { width, height } = cutSize(asset);
   const view = useRef<HTMLCanvasElement>(null);
   const area = useRef<HTMLDivElement>(null);
@@ -41,6 +43,7 @@ export function CutoutStage({ asset, cutout, tool, brush, onTouchUp, children }:
   const last = useRef<{ x: number; y: number } | null>(null);
   /** Strokes not saved yet. Until they are, what is on screen is newer than `cutout`. */
   const unsaved = useRef(0);
+  const ghosted = useRef(ghost);
   const [settled, setSettled] = useState(0);
   const [original, setOriginal] = useState(false);
   const [zoom, setZoom] = useState(1);
@@ -56,8 +59,19 @@ export function CutoutStage({ asset, cutout, tool, brush, onTouchUp, children }:
     const ctx = view.current?.getContext('2d');
     if (!ctx) return;
     ctx.clearRect(0, 0, width, height);
+    if (ghosted.current && layers.current && source === layers.current.cut) {
+      ctx.globalAlpha = ghosted.current;
+      ctx.drawImage(layers.current.base, 0, 0);
+      ctx.globalAlpha = 1;
+    }
     ctx.drawImage(source, 0, 0);
   };
+
+  useEffect(() => {
+    ghosted.current = ghost;
+    if (layers.current) paint(layers.current.cut);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `paint` only reads refs and the size
+  }, [ghost]);
 
   useEffect(() => {
     if (unsaved.current) return;

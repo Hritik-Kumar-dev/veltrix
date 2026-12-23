@@ -51,6 +51,7 @@ export default function BackgroundPage({ store, image, onImport, importing }: Pr
   const [method, setMethod] = useState<CutMethod>('auto');
   const [tool, setTool] = useState<TouchTool | null>(null);
   const [brush, setBrush] = useState(32);
+  const [ghost, setGhost] = useState(40);
   /** Earlier outlines of the picture in view, newest last. */
   const [past, setPast] = useState<{ id: string; mattes: Blob[] }>({ id: image.id, mattes: [] });
   const mattes = past.id === image.id ? past.mattes : [];
@@ -144,7 +145,7 @@ export default function BackgroundPage({ store, image, onImport, importing }: Pr
           </div>
         </header>
         <CutoutStage
-          key={source.url} asset={source} cutout={cutout} tool={tool} brush={brush}
+          key={source.url} asset={source} cutout={cutout} tool={tool} brush={brush} ghost={tool ? ghost / 100 : 0}
           onTouchUp={(matte) => rebuild(matte, cutout?.backdrop ?? null, true)}
         >
           {busy && progress && (
@@ -207,6 +208,11 @@ export default function BackgroundPage({ store, image, onImport, importing }: Pr
               {(tool === 'erase' || tool === 'restore') && (
                 <label className="turn-row"><span className="hint">Brush</span>
                   <input type="range" min={6} max={140} value={brush} onChange={(e) => setBrush(Number(e.target.value))} />
+                </label>
+              )}
+              {tool && (
+                <label className="turn-row"><span className="hint">Show original</span>
+                  <input type="range" min={0} max={80} value={ghost} onChange={(e) => setGhost(Number(e.target.value))} />
                 </label>
               )}
             </section>
