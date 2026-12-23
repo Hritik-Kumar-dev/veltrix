@@ -1,49 +1,21 @@
-import { useRef } from 'react';
-import { UploadCloud, ArrowLeft } from 'lucide-react';
+import { ImagePlus, Loader2 } from 'lucide-react';
 
 interface Props {
-  hasImages: boolean;
-  onImport: (files: File[]) => Promise<void>;
+  onImport: () => void;
+  importing: boolean;
 }
 
-export function EmptyState({ hasImages, onImport }: Props) {
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  const handleChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = Array.from(e.target.files ?? []);
-    if (files.length) await onImport(files);
-    e.target.value = '';
-  };
-
+export function EmptyState({ onImport, importing }: Props) {
   return (
-    <div className="empty-state">
-      {hasImages ? (
-        <>
-          <ArrowLeft size={40} className="empty-icon muted" />
-          <p className="empty-title">Select an image</p>
-          <p className="empty-hint">Pick an image from the queue on the left to start editing.</p>
-        </>
-      ) : (
-        <>
-          <UploadCloud size={56} className="empty-icon" />
-          <p className="empty-title">Import images to get started</p>
-          <p className="empty-hint">
-            Click the button below or use <strong>Import Images</strong> in the toolbar.
-          </p>
-          <button className="action-btn primary large" onClick={() => inputRef.current?.click()}>
-            <UploadCloud size={18} />
-            Choose Images
-          </button>
-          <input
-            ref={inputRef}
-            type="file"
-            accept="image/*"
-            multiple
-            className="hidden-input"
-            onChange={handleChange}
-          />
-        </>
-      )}
-    </div>
+    <main className="empty">
+      <div className="empty-frame">
+        <h1>Drop photos, scans or PDFs here</h1>
+        <p>Photos of ID photos are found, straightened and turned upright for you. Nothing leaves this device.</p>
+        <button type="button" className="btn btn--primary btn--large" onClick={onImport} disabled={importing}>
+          {importing ? <Loader2 size={18} className="spin" /> : <ImagePlus size={18} />} Choose files
+        </button>
+        <p className="empty-hint">or paste an image with <kbd>Ctrl</kbd> <kbd>V</kbd></p>
+      </div>
+    </main>
   );
 }

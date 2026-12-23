@@ -1,0 +1,83 @@
+@import '@fontsource-variable/geist/wght.css';
+@import '@fontsource-variable/geist-mono/wght.css';
+
+/* Kola is the VeltriX wordmark and nothing else. */
+@font-face {
+  font-family: 'Kola';
+  src: url('../assets/fonts/Kola-Regular.woff2') format('woff2');
+  font-display: swap;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Neutral on purpose: a tinted interface shifts how skin tones are judged. */
+  --stage: #0d0d0e;
+  --bg: #141416;
+  --panel: #1b1b1e;
+  --raised: #27272b;
+  --hover: #323237;
+  --line: #303035;
+  --text: #ededf0;
+  --text-2: #b4b4bb;
+  --text-3: #92929b;
+
+  /* The amber of a darkroom safelight: the frame, the main action, the current item. */
+  --accent: #f2b340;
+  --accent-hover: #ffc45c;
+  --accent-tint: rgb(242 179 64 / 0.13);
+  --on-accent: #211602;
+
+  --ok: #74cb92;
+  --danger: #f58a80;
+  --danger-tint: rgb(245 138 128 / 0.13);
+
+  --sans: 'Geist Variable', system-ui, sans-serif;
+  --mono: 'Geist Mono Variable', ui-monospace, monospace;
+  --radius: 7px;
+  --control: 32px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+*, *::before, *::after { box-sizing: border-box; }
+* { margin: 0; }
+
+html {
+  -webkit-text-size-adjust: 100%;
+  scrollbar-color: var(--hover) transparent;
+}
+body {
+  min-height: 100dvh;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 14px/1.5 var(--sans);
+  -webkit-font-smoothing: antialiased;
+}
+img, svg, canvas, video { display: block; }
+button, input, select { font: inherit; color: inherit; }
+button { padding: 0; border: 0; background: none; cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+a { color: inherit; }
+ul, ol { padding: 0; list-style: none; }
+h1, h2, h3 { font-weight: 600; text-wrap: balance; }
+
+::selection { background: var(--accent); color: var(--on-accent); }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.data { font-family: var(--mono); font-size: 0.93em; font-variant-numeric: tabular-nums; }
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font: 400 21px/1 'Kola', var(--sans);
+  text-decoration: none;
+}
+
+@keyframes spin { to { transform: rotate(1turn); } }
+.spin { animation: spin 0.9s linear infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+  .spin { animation-duration: 2.4s !important; }
+}

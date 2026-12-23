@@ -1,801 +1,330 @@
-import { useRef, useState, useCallback, useEffect } from 'react';
-import Cropper from 'react-cropper';
-import type { ReactCropperElement } from 'react-cropper';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  RotateCcw, RotateCw, Save, SkipForward, ZoomIn, ZoomOut,
-  ChevronDown, ChevronUp, Crop, PenTool, Scan, Loader2, X,
-  Camera, FileText, ToggleLeft, ToggleRight,
+  Copy, Focus, Loader2, Maximize, RotateCcw, RotateCw, ScanFace, Trash2, Undo2,
 } from 'lucide-react';
-import 'cropperjs/dist/cropper.css';
 import toast from 'react-hot-toast';
-import type { ImageItem, CropData, ResizeCompressConfig, EditorGlobals } from '../types';
-import { DEFAULT_RESIZE_CONFIG } from '../types';
-import { AspectRatioSelector } from './AspectRatioSelector';
-import { ResizeCompressPanel } from './ResizeCompressPanel';
-import { PerspectiveCropOverlay } from './PerspectiveCropOverlay';
-import type { PerspectiveCropHandle } from './PerspectiveCropOverlay';
-import { resizeAndCompress, estimateSizeLabel } from '../resizeCompress';
-import { detectFaces } from '../autoCrop/detectFaces';
-import { estimatePhotoRegion } from '../autoCrop/estimatePhotoRegion';
-import type { CropRegion } from '../autoCrop/estimatePhotoRegion';
-import type { FaceBox } from '../autoCrop/detectFaces';
-import { detectDocumentRegion } from '../autoCrop/detectDocumentRegion';
-
-type CropMode = 'standard' | 'perspective';
-
-/** Maximum dimension used when generating the sidebar preview thumbnail. */
-const PREVIEW_MAX_PX = 320;
+import type { AutoCropMode, ImageItem, ResizeCompressConfig } from '../types';
+import type { ImageStore } from '../hooks/useImageStore';
+import { suggestCrops } from '../core/autoCrop';
+import type { CropSuggestion } from '../core/autoCrop';
+import { fullCrop, normaliseDegrees, quarterTurn, toRectangle, withRatio, withTilt } from '../core/crop';
+import type { Crop } from '../core/crop';
+import { processImage } from '../core/processImage';
+import { duplicateItem } from '../core/importFiles';
+import { CropStage } from './CropStage';
+import type { Fit } from './CropStage';
+import { CropThumbnail } from './CropThumbnail';
+import { OutputPanel } from './OutputPanel';
+import { RatioPicker } from './RatioPicker';
+import { ResultPreview } from './ResultPreview';
 
 interface Props {
   image: ImageItem;
+  /** "3 of 94" */
+  position: string;
   hasNext: boolean;
-  editorGlobals: EditorGlobals;
-  onSave: (id: string, cropData: CropData, processedDataUrl: string) => void;
-  onNext: () => void;
-  onSaveAndNext: (id: string, cropData: CropData, processedDataUrl: string) => void;
-  onResizeConfigChange: (id: string, cfg: ResizeCompressConfig) => void;
-  onGlobalsChange: (g: Partial<EditorGlobals>) => void;
-  /** Called with a small data-URL thumbnail whenever the editing state changes. */
-  onPreviewChange?: (dataUrl: string | null) => void;
+  store: ImageStore;
+  /** The batch run is at work; leave detection to it. */
+  batchRunning: boolean;
 }
 
-// ── Auto Crop state ───────────────────────────────────────────────────────────
+const MODES: { mode: AutoCropMode; label: string; hint: string }[] = [
+  { mode: 'photo', label: 'ID photo', hint: 'Finds the photo by the face in it, straightens it and turns it upright' },
+  { mode: 'document', label: 'Document', hint: 'Finds the outline of a page or card and flattens it' },
+];
 
-interface AutoCropCandidate {
-  faceBox:  FaceBox;
-  region:   CropRegion;
-}
+/** Elements that use Space, Enter or arrow keys themselves. */
+const usesKeys = (target: EventTarget | null) =>
+  target instanceof Element && target.closest('input, textarea, select, button, a, [role="button"], dialog') !== null;
 
-type AutoCropStatus =
-  | { kind: 'idle' }
-  | { kind: 'running' }
-  | { kind: 'no-face' }
-  | { kind: 'no-document' }
-  | { kind: 'candidates'; list: AutoCropCandidate[] };
+/** Mount with a key of the image id: all state here belongs to one image. */
+export function ImageEditor({ image, position, hasNext, store, batchRunning }: Props) {
+  const { editorGlobals: globals, setEditorGlobals } = store;
+  const { id, original } = image;
+  const lockedRatio = typeof globals.lockedAspectRatio === 'number' ? globals.lockedAspectRatio : null;
+  const resizeConfig = globals.lockedResizeConfig ?? image.resizeConfig;
 
-export function ImageEditor({
-  image,
-  hasNext,
-  editorGlobals,
-  onSave,
-  onNext,
-  onSaveAndNext,
-  onResizeConfigChange,
-  onGlobalsChange,
-  onPreviewChange,
-}: Props) {
-  const cropperRef   = useRef<ReactCropperElement>(null);
-  const perspRef     = useRef<PerspectiveCropHandle>(null);
-
-  const [cropMode, setCropMode]     = useState<CropMode>('standard');
-  const [rotation, setRotation]     = useState(image.cropData?.rotate ?? 0);
-  const rotationRef = useRef<number>(image.cropData?.rotate ?? 0);
-  const [isSaving, setIsSaving]     = useState(false);
-  const [resizePanelOpen, setResizePanelOpen] = useState(false);
-  const [resizeConfig, setResizeConfigState]  = useState<ResizeCompressConfig>(
-    image.resizeConfig ?? DEFAULT_RESIZE_CONFIG
-  );
-  const [estimatedSize, setEstimatedSize] = useState('');
-  const [originalRatio, setOriginalRatio] = useState(1);
-
-  // ── Auto Crop state ───────────────────────────────────────────────
-  const [autoCropStatus, setAutoCropStatus] = useState<AutoCropStatus>({ kind: 'idle' });
-
-  // Refs that always hold the latest prop values so async callbacks and
-  // effects with narrow dep arrays can read them without going stale.
-  const autoApplyEnabledRef = useRef(editorGlobals.autoApplyAutoCrop);
-  const autoCropModeRef     = useRef(editorGlobals.autoCropMode);
-  const imageDataUrlRef     = useRef(image.originalDataUrl);
-  const imageCropDataRef    = useRef(image.cropData);
-
-  // Keep the refs in sync on every render (cheap, always correct).
-  autoApplyEnabledRef.current = editorGlobals.autoApplyAutoCrop;
-  autoCropModeRef.current     = editorGlobals.autoCropMode;
-  imageDataUrlRef.current     = image.originalDataUrl;
-  imageCropDataRef.current    = image.cropData;
-
-  // Track which image was last auto-applied so we never run twice on the
-  // same image ID within a session.  Reset to null on each new image so
-  // the guard is fresh and turning the toggle on mid-image works.
-  const autoAppliedForRef = useRef<string | null>(null);
-
-  // ── Debounced preview generation ─────────────────────────────────
-  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const [crop, setCrop] = useState<Crop>(() => image.crop ?? withRatio(fullCrop(original), lockedRatio, original));
+  const [fit, setFit] = useState<Fit>(() => (image.crop ? { kind: 'crop', corners: image.crop.corners } : { kind: 'image' }));
+  const [detecting, setDetecting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [suggestions, setSuggestions] = useState<CropSuggestion[]>([]);
+  /** The crop before the straighten slider was touched, so sliding back and forth loses nothing. */
+  const beforeTilt = useRef<Crop | null>(null);
+  const alive = useRef(true);
   useEffect(() => {
-    return () => {
-      if (previewTimerRef.current !== null) clearTimeout(previewTimerRef.current);
-    };
+    alive.current = true;
+    return () => { alive.current = false; };
   }, []);
 
-  const rotateCanvas = useCallback((src: HTMLCanvasElement, degrees: number): HTMLCanvasElement => {
-    const rad  = (degrees * Math.PI) / 180;
-    const sin  = Math.abs(Math.sin(rad));
-    const cos  = Math.abs(Math.cos(rad));
-    const outW = Math.round(src.width  * cos + src.height * sin);
-    const outH = Math.round(src.width  * sin + src.height * cos);
-    const out  = document.createElement('canvas');
-    out.width  = outW;
-    out.height = outH;
-    const ctx  = out.getContext('2d')!;
-    ctx.translate(outW / 2, outH / 2);
-    ctx.rotate(rad);
-    ctx.drawImage(src, -src.width / 2, -src.height / 2);
-    return out;
-  }, []);
+  const change = useCallback((next: Crop, settled = true) => {
+    beforeTilt.current = null;
+    setCrop(next);
+    if (settled) store.setCrop(id, next);
+  }, [id, store]);
 
-  const schedulePreview = useCallback(() => {
-    if (!onPreviewChange) return;
-    if (previewTimerRef.current !== null) clearTimeout(previewTimerRef.current);
-    previewTimerRef.current = setTimeout(() => {
-      previewTimerRef.current = null;
-      try {
-        let sourceCanvas: HTMLCanvasElement | null = null;
+  // ── Auto-crop ──────────────────────────────────────────────────────
 
-        if (cropMode === 'perspective') {
-          const pc = perspRef.current?.getCroppedCanvas() ?? null;
-          if (pc) {
-            sourceCanvas = rotationRef.current !== 0 ? rotateCanvas(pc, rotationRef.current) : pc;
-          }
-        } else {
-          const cropper = cropperRef.current?.cropper;
-          if (cropper) {
-            sourceCanvas = cropper.getCroppedCanvas({ maxWidth: 4096, maxHeight: 4096 });
-          }
-        }
+  const applySuggestion = useCallback((next: Crop) => {
+    change(next);
+    setFit({ kind: 'crop', corners: next.corners });
+  }, [change]);
 
-        if (!sourceCanvas) { onPreviewChange(null); return; }
-
-        const scale = Math.min(1, PREVIEW_MAX_PX / Math.max(sourceCanvas.width, sourceCanvas.height));
-        const tw = Math.max(1, Math.round(sourceCanvas.width  * scale));
-        const th = Math.max(1, Math.round(sourceCanvas.height * scale));
-        const thumb = document.createElement('canvas');
-        thumb.width  = tw;
-        thumb.height = th;
-        thumb.getContext('2d')!.drawImage(sourceCanvas, 0, 0, tw, th);
-        onPreviewChange(thumb.toDataURL('image/jpeg', 0.75));
-      } catch {
-        onPreviewChange(null);
+  const autoCrop = async (quiet = false) => {
+    if (detecting) return;
+    setDetecting(true);
+    setSuggestions([]);
+    try {
+      const found = await suggestCrops(image, globals.autoCropMode, lockedRatio ?? crop.ratio);
+      if (!alive.current) return;
+      if (found.length) {
+        applySuggestion(found[0].crop);
+        if (found.length > 1) setSuggestions(found);
+      } else if (!quiet) {
+        toast(globals.autoCropMode === 'photo'
+          ? 'No face found. Drag the corners to the photo instead.'
+          : 'No page outline found. Drag the corners to the page instead.');
       }
-    }, 150);
-  }, [cropMode, onPreviewChange, rotateCanvas]);
-
-  // ── Sync per-image state on image switch ──────────────────────────
-  useEffect(() => {
-    const r = image.cropData?.rotate ?? 0;
-    rotationRef.current = r;
-    setRotation(r);
-    const effectiveResize = editorGlobals.lockedResizeConfig ?? image.resizeConfig ?? DEFAULT_RESIZE_CONFIG;
-    setResizeConfigState(effectiveResize);
-    setEstimatedSize('');
-    setCropMode('standard');
-    setAutoCropStatus({ kind: 'idle' });
-    if (onPreviewChange) {
-      onPreviewChange(image.processedDataUrl ?? image.originalDataUrl);
+    } catch (err) {
+      console.error('Auto-crop failed', err);
+      if (alive.current && !quiet) toast.error('Auto-crop could not start. Reload the page and try again.');
+    } finally {
+      if (alive.current) setDetecting(false);
     }
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [image.id]);
-
-  const forcedRatio = editorGlobals.lockedAspectRatio !== null
-    ? editorGlobals.lockedAspectRatio
-    : undefined;
-
-  const handleResizeConfigChange = useCallback((cfg: ResizeCompressConfig) => {
-    setResizeConfigState(cfg);
-    onResizeConfigChange(image.id, cfg);
-    setEstimatedSize('');
-  }, [image.id, onResizeConfigChange]);
-
-  const applyRotation = useCallback((deg: number) => {
-    if (cropperRef.current?.cropper) {
-      cropperRef.current.cropper.rotateTo(deg);
-    }
-  }, []);
-
-  const handleRotationChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const val = Number(e.target.value);
-    rotationRef.current = val;
-    setRotation(val);
-    applyRotation(val);
-    schedulePreview();
   };
 
-  const handleRotateLeft  = () => { const n = rotation - 90; rotationRef.current = n; setRotation(n); applyRotation(n); schedulePreview(); };
-  const handleRotateRight = () => { const n = rotation + 90; rotationRef.current = n; setRotation(n); applyRotation(n); schedulePreview(); };
-  const handleZoomIn      = () => { cropperRef.current?.cropper.zoom(0.1);  schedulePreview(); };
-  const handleZoomOut     = () => { cropperRef.current?.cropper.zoom(-0.1); schedulePreview(); };
-  const handleResetCrop   = () => { cropperRef.current?.cropper.reset(); rotationRef.current = 0; setRotation(0); schedulePreview(); };
+  const wantsAutoCrop = globals.autoApplyAutoCrop && !batchRunning && !image.crop && image.status !== 'done';
+  const autoCropOnOpen = useRef(() => {});
+  useEffect(() => { autoCropOnOpen.current = () => void autoCrop(true); });
+  useEffect(() => {
+    if (!wantsAutoCrop) return;
+    const timer = setTimeout(() => autoCropOnOpen.current(), 60); // paint the image first
+    return () => clearTimeout(timer);
+  }, [wantsAutoCrop]);
 
-  const handleRatioChange = useCallback((ratio: number | null) => {
-    const cropper = cropperRef.current?.cropper;
-    if (!cropper) return;
-    cropper.setAspectRatio(ratio === null ? NaN : ratio);
+  const addAllAsImages = () => {
+    const [, ...others] = suggestions;
+    store.insertAfter(id, others.map(({ crop: other }, i) => ({
+      ...duplicateItem(image),
+      name: image.name.replace(/(\.[^.]*)?$/, (ext) => `-${i + 2}${ext}`),
+      crop: other,
+      processed: null,
+      status: 'pending' as const,
+      needsReview: false,
+    })));
+    applySuggestion(suggestions[0].crop);
+    setSuggestions([]);
+    toast.success(`${others.length} more ${others.length === 1 ? 'image' : 'images'} added after this one`);
+  };
+
+  // ── Turning and straightening ──────────────────────────────────────
+
+  /** Clockwise turn of the result, as people think of it: the opposite of the content's tilt. */
+  const rotation = -crop.tilt;
+  /** The slider covers the few degrees around the nearest quarter turn; the buttons do the quarters. */
+  const [heldQuarter, setHeldQuarter] = useState<number | null>(null);
+  const quarter = heldQuarter ?? Math.round(rotation / 90) * 90;
+  const releaseSlider = () => {
+    setHeldQuarter(null);
+    store.setCrop(id, crop);
+  };
+
+  const turn = (direction: 1 | -1) => {
+    const next = quarterTurn(crop, direction, original);
+    change(next);
+    setFit((now) => (now.kind === 'image' ? now : { kind: 'crop', corners: next.corners }));
+  };
+
+  const straighten = (degrees: number, settled: boolean) => {
+    const base = beforeTilt.current ?? crop;
+    const next = withTilt(base, normaliseDegrees(-degrees), original);
+    setCrop(next);
+    beforeTilt.current = base;
+    if (settled) store.setCrop(id, next);
+  };
+
+  // ── Saving ─────────────────────────────────────────────────────────
+
+  const save = async (andNext: boolean) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      store.saveResult(id, crop, await processImage(original.url, crop, resizeConfig));
+      if (andNext && hasNext) store.selectNext();
+      else if (!hasNext) toast.success('All images are done. Export them when ready.');
+    } catch (err) {
+      console.error('Saving failed', err);
+      toast.error(err instanceof Error ? err.message : 'This image could not be saved');
+    } finally {
+      if (alive.current) setSaving(false);
+    }
+  };
+
+  const onKey = useRef<(e: KeyboardEvent) => void>(() => {});
+  useEffect(() => {
+    onKey.current = (e) => {
+      if (usesKeys(e.target) || e.altKey || document.querySelector('dialog[open]')) return;
+      const withCtrl = e.ctrlKey || e.metaKey;
+      const actions: Record<string, () => void> = {
+        ArrowLeft: () => (withCtrl ? turn(-1) : straighten(rotation - 1, true)),
+        ArrowRight: () => (withCtrl ? turn(1) : straighten(rotation + 1, true)),
+        ' ': () => void save(true),
+        a: () => void autoCrop(),
+      };
+      const action = actions[e.key];
+      if (!action || (withCtrl && !e.key.startsWith('Arrow'))) return;
+      e.preventDefault();
+      if (!e.repeat || e.key.startsWith('Arrow')) action();
+    };
+  });
+  useEffect(() => {
+    const listener = (e: KeyboardEvent) => onKey.current(e);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
   }, []);
 
-  // ── Photo Auto Crop — rectangular region → CropperJS ─────────────
-  const applyCropRegion = useCallback((region: CropRegion) => {
-    const cropper = cropperRef.current?.cropper;
-    if (!cropper) return;
+  const setResize = (config: ResizeCompressConfig) => {
+    if (globals.lockedResizeConfig) setEditorGlobals({ lockedResizeConfig: config });
+    else store.setResizeConfig(id, config);
+  };
 
-    const imageData  = cropper.getImageData();
-    const canvasData = cropper.getCanvasData();
-    const scale = canvasData.width / imageData.naturalWidth;
-
-    cropper.setCropBoxData({
-      left:   canvasData.left + region.x      * scale,
-      top:    canvasData.top  + region.y      * scale,
-      width:  region.width  * scale,
-      height: region.height * scale,
-    });
-    schedulePreview();
-  }, [schedulePreview]);
-
-  // ── Document Auto Crop — 4 corners → Perspective overlay ─────────
-  const applyDocumentCorners = useCallback((
-    corners: Awaited<ReturnType<typeof detectDocumentRegion>>,
-  ) => {
-    if (!corners) return;
-    // Switch to perspective mode, then inject corners after a tick so the
-    // overlay has mounted and imgRef/rotatedCanvasRef are populated.
-    setCropMode('perspective');
-    setTimeout(() => {
-      perspRef.current?.setCorners(corners);
-      schedulePreview();
-    }, 80);
-  }, [schedulePreview]);
-
-  // ── Unified Auto Crop dispatcher ──────────────────────────────────
-  /**
-   * Run whichever mode is currently selected.
-   * `silent` = true suppresses the "not detected" toast (used by auto-apply).
-   *
-   * Reads mode and dataUrl from refs so it is always current regardless of
-   * when (or which render) created this callback.
-   */
-  const runAutoCrop = useCallback(async (silent = false) => {
-    // Read fresh values from refs — never stale even in auto-apply effects
-    const mode    = autoCropModeRef.current;
-    const dataUrl = imageDataUrlRef.current;
-
-    console.log(`[AutoCrop] running mode="${mode}" silent=${silent} image="${dataUrl.slice(0, 40)}…"`);
-
-    setAutoCropStatus({ kind: 'running' });
-
-    if (mode === 'photo') {
-      // ── Photo mode: face detection ─────────────────────────────
-      const faces = await detectFaces(dataUrl);
-
-      if (faces.length === 0) {
-        if (silent) {
-          setAutoCropStatus({ kind: 'idle' });
-        } else {
-          setAutoCropStatus({ kind: 'no-face' });
-        }
-        return;
-      }
-
-      const imgEl = await new Promise<HTMLImageElement>((res) => {
-        const i = new Image();
-        i.onload = () => res(i);
-        i.src = dataUrl;
-      });
-
-      const candidates: AutoCropCandidate[] = faces.map((faceBox) => ({
-        faceBox,
-        region: estimatePhotoRegion(faceBox, imgEl.naturalWidth, imgEl.naturalHeight),
-      }));
-
-      if (candidates.length === 1) {
-        setCropMode('standard');
-        setTimeout(() => {
-          applyCropRegion(candidates[0].region);
-          setAutoCropStatus({ kind: 'idle' });
-        }, 80);
-      } else {
-        // Multiple faces — always show picker regardless of silent flag
-        setAutoCropStatus({ kind: 'candidates', list: candidates });
-      }
-
-    } else {
-      // ── Document mode: edge/contour detection ──────────────────
-      let corners: Awaited<ReturnType<typeof detectDocumentRegion>> = null;
-      try {
-        corners = await detectDocumentRegion(dataUrl);
-      } catch (err) {
-        // detectDocumentRegion should never throw (it catches internally),
-        // but guard here as a belt-and-suspenders safety net.
-        console.error('[AutoCrop] document detection unexpected error:', err);
-        setAutoCropStatus({ kind: 'idle' });
-        if (!silent) {
-          toast.error('Document detection failed — please crop manually', { duration: 4000 });
-        }
-        return;
-      }
-
-      if (!corners) {
-        if (silent) {
-          setAutoCropStatus({ kind: 'idle' });
-        } else {
-          setAutoCropStatus({ kind: 'no-document' });
-        }
-        return;
-      }
-
-      applyDocumentCorners(corners);
-      setAutoCropStatus({ kind: 'idle' });
-    }
-  }, [
-    // Only stable callbacks here — no prop values, those come from refs
-    applyCropRegion,
-    applyDocumentCorners,
-  ]);
-
-  // Public handler for the explicit button click (never silent)
-  const handleAutoCrop = useCallback(() => runAutoCrop(false), [runAutoCrop]);
-
-  const handlePickCandidate = useCallback((candidate: AutoCropCandidate) => {
-    setCropMode('standard');
-    setTimeout(() => {
-      applyCropRegion(candidate.region);
-      setAutoCropStatus({ kind: 'idle' });
-    }, 80);
-  }, [applyCropRegion]);
-
-  // ── Auto-apply on image select ────────────────────────────────────
-  //
-  // Effect 1: fires when image.id changes (new image selected / Save & Next).
-  // Resets the dedup ref for the incoming image, then schedules auto-apply
-  // if enabled.  Reads toggle state from autoApplyEnabledRef so it always
-  // sees the current value even if the prop changed between renders.
-  useEffect(() => {
-    // Always reset so the new image gets a clean slate.
-    autoAppliedForRef.current = null;
-
-    // Read fresh from ref — not from a closed-over prop value.
-    if (!autoApplyEnabledRef.current) return;
-    if (imageCropDataRef.current !== null) return; // already has user crop — skip
-
-    autoAppliedForRef.current = image.id;
-    console.log(`[AutoCrop] auto-apply scheduled for new image id="${image.id}" mode="${autoCropModeRef.current}"`);
-
-    // Delay so CropperJS / PerspectiveCropOverlay finish mounting first.
-    const timer = setTimeout(() => {
-      runAutoCrop(true /* silent */);
-    }, 300);
-
-    return () => clearTimeout(timer);
-  // runAutoCrop is stable (deps are only stable callbacks).
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [image.id, runAutoCrop]);
-
-  // Effect 2: fires when the toggle is turned ON while an image is already
-  // displayed.  This lets the user enable auto-apply mid-session and have
-  // it fire immediately for the currently-shown image (if it has no crop).
-  useEffect(() => {
-    if (!editorGlobals.autoApplyAutoCrop) return;          // toggle just turned OFF — ignore
-    if (imageCropDataRef.current !== null) return;         // image already has a crop
-    if (autoAppliedForRef.current === image.id) return;    // already ran for this image
-
-    autoAppliedForRef.current = image.id;
-    console.log(`[AutoCrop] auto-apply triggered by toggle ON for image id="${image.id}" mode="${autoCropModeRef.current}"`);
-
-    const timer = setTimeout(() => {
-      runAutoCrop(true /* silent */);
-    }, 300);
-
-    return () => clearTimeout(timer);
-  // Intentionally only re-fires when autoApplyAutoCrop flips to true.
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editorGlobals.autoApplyAutoCrop]);
-
-  // ── Core pipeline ─────────────────────────────────────────────────
-  const getCroppedDataUrl = useCallback((): string | null => {
-    try {
-      let sourceCanvas: HTMLCanvasElement;
-
-      if (cropMode === 'perspective') {
-        const pc = perspRef.current?.getCroppedCanvas();
-        if (!pc) return null;
-        sourceCanvas = rotation !== 0 ? rotateCanvas(pc, rotation) : pc;
-      } else {
-        const cropper = cropperRef.current?.cropper;
-        if (!cropper) return null;
-        sourceCanvas = cropper.getCroppedCanvas({ maxWidth: 4096, maxHeight: 4096 });
-      }
-
-      const hasConstraints =
-        resizeConfig.maxWidth  !== null ||
-        resizeConfig.maxHeight !== null ||
-        resizeConfig.maxSizeBytes !== null;
-
-      return hasConstraints
-        ? resizeAndCompress(sourceCanvas, resizeConfig)
-        : sourceCanvas.toDataURL('image/jpeg', 0.92);
-    } catch { return null; }
-  }, [cropMode, resizeConfig, rotation, rotateCanvas]);
-
-  const buildCropData = useCallback((): CropData => {
-    const cropper = cropperRef.current?.cropper;
-    const cd = cropper?.getCropBoxData();
-    const id = cropper?.getImageData();
-    return {
-      x: cd?.left ?? 0, y: cd?.top ?? 0,
-      width: cd?.width ?? 0, height: cd?.height ?? 0,
-      rotate: rotation,
-      scaleX: id?.scaleX ?? 1, scaleY: id?.scaleY ?? 1,
-    };
-  }, [rotation]);
-
-  const handleSave = useCallback(async () => {
-    setIsSaving(true);
-    const dataUrl = getCroppedDataUrl();
-    if (!dataUrl) { setIsSaving(false); return; }
-    setEstimatedSize(estimateSizeLabel(dataUrl));
-    onSave(image.id, buildCropData(), dataUrl);
-    setIsSaving(false);
-  }, [image.id, getCroppedDataUrl, buildCropData, onSave]);
-
-  const handleSaveAndNext = useCallback(async () => {
-    setIsSaving(true);
-    const dataUrl = getCroppedDataUrl();
-    if (!dataUrl) { setIsSaving(false); return; }
-    onSaveAndNext(image.id, buildCropData(), dataUrl);
-    setIsSaving(false);
-  }, [image.id, getCroppedDataUrl, buildCropData, onSaveAndNext]);
-
-  // ── Keyboard shortcuts ────────────────────────────────────────────
-  useEffect(() => {
-    const handler = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement;
-      if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable) return;
-
-      if (e.key === 'ArrowLeft') {
-        e.preventDefault();
-        const step = e.ctrlKey ? -90 : -1;
-        setRotation((p) => { const n = p + step; rotationRef.current = n; applyRotation(n); schedulePreview(); return n; });
-      } else if (e.key === 'ArrowRight') {
-        e.preventDefault();
-        const step = e.ctrlKey ? 90 : 1;
-        setRotation((p) => { const n = p + step; rotationRef.current = n; applyRotation(n); schedulePreview(); return n; });
-      } else if (e.key === ' ') {
-        e.preventDefault();
-        if (hasNext) handleSaveAndNext(); else handleSave();
-      }
-    };
-    window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
-  }, [applyRotation, schedulePreview, hasNext, handleSave, handleSaveAndNext]);
-
-  // ── Restore saved crop on CropperJS ready ────────────────────────
-  const onCropperReady = useCallback(() => {
-    const cropper = cropperRef.current?.cropper;
-    if (!cropper) return;
-    const imgData = cropper.getImageData();
-    if (imgData.naturalWidth && imgData.naturalHeight) {
-      setOriginalRatio(imgData.naturalWidth / imgData.naturalHeight);
-    }
-    if (editorGlobals.lockedAspectRatio !== null) {
-      const r = editorGlobals.lockedAspectRatio;
-      cropper.setAspectRatio(r === 'free' ? NaN : (r as number));
-    }
-    if (!image.cropData) {
-      schedulePreview();
-      return;
-    }
-    const cd = image.cropData;
-    cropper.rotateTo(cd.rotate);
-    setTimeout(() => {
-      cropper.setCropBoxData({ left: cd.x, top: cd.y, width: cd.width, height: cd.height });
-      schedulePreview();
-    }, 50);
-  }, [image.cropData, editorGlobals.lockedAspectRatio, schedulePreview]);
-
-  const hasResizeActive =
-    resizeConfig.maxWidth !== null ||
-    resizeConfig.maxHeight !== null ||
-    resizeConfig.maxSizeBytes !== null;
-
-  const ratioLocked   = editorGlobals.lockedAspectRatio !== null;
-  const resizeLocked  = editorGlobals.lockedResizeConfig !== null;
-
-  // ── Auto Crop "no detection" toasts ──────────────────────────────
-  // These fire in non-silent (manual button press) mode only, because in
-  // silent mode we flip directly to 'idle' before the status can persist.
-  useEffect(() => {
-    if (autoCropStatus.kind === 'no-face') {
-      toast('No face detected — switch to manual crop', { icon: '🔍', duration: 3000 });
-      setAutoCropStatus({ kind: 'idle' });
-    }
-    if (autoCropStatus.kind === 'no-document') {
-      toast('No document edge detected — adjust manually', { icon: '📄', duration: 3000 });
-      setAutoCropStatus({ kind: 'idle' });
-    }
-  }, [autoCropStatus.kind]);
-
-  const isRunning = autoCropStatus.kind === 'running';
-
-  // ── Derived globals for render ────────────────────────────────────
-  const { autoCropMode, autoApplyAutoCrop } = editorGlobals;
+  const status = image.status === 'done'
+    ? { kind: 'done', text: 'Saved' }
+    : image.needsReview ? { kind: 'review', text: 'Check this one' } : null;
 
   return (
-    <div className="editor-container">
-      <div className="editor-header">
-        <span className="editor-filename">{image.name}</span>
-        <span className={`editor-status-badge ${image.status}`}>{image.status}</span>
-      </div>
-
-      {/* ── Crop mode toggle ── */}
-      <div className="crop-mode-bar">
-        <button
-          className={`crop-mode-btn ${cropMode === 'standard' ? 'active' : ''}`}
-          onClick={() => { setCropMode('standard'); schedulePreview(); }}
-          title="Standard rectangular crop"
-        >
-          <Crop size={15} /> Standard
-        </button>
-        <button
-          className={`crop-mode-btn ${cropMode === 'perspective' ? 'active' : ''}`}
-          onClick={() => { setCropMode('perspective'); schedulePreview(); }}
-          title="Four-corner perspective crop"
-        >
-          <PenTool size={15} /> Perspective
-        </button>
-
-        {/* ── Auto Crop section ── */}
-        <div className="crop-mode-sep" />
-
-        {/* Mode selector: Photo vs Document */}
-        <div className="autocrop-mode-selector" role="group" aria-label="Auto Crop mode">
-          <button
-            className={`autocrop-mode-btn ${autoCropMode === 'photo' ? 'active' : ''}`}
-            onClick={() => onGlobalsChange({ autoCropMode: 'photo' })}
-            title="Photo Auto Crop — detect face and suggest passport-style crop"
-          >
-            <Camera size={13} /> Photo
-          </button>
-          <button
-            className={`autocrop-mode-btn ${autoCropMode === 'document' ? 'active' : ''}`}
-            onClick={() => onGlobalsChange({ autoCropMode: 'document' })}
-            title="Document Auto Crop — detect outer document boundary"
-          >
-            <FileText size={13} /> Document
-          </button>
-        </div>
-
-        {/* Run button */}
-        <button
-          className={`crop-mode-btn crop-mode-btn--auto${isRunning ? ' running' : ''}`}
-          onClick={handleAutoCrop}
-          disabled={isRunning}
-          title={
-            autoCropMode === 'photo'
-              ? 'Detect face and suggest a passport-style crop'
-              : 'Detect document boundary and set perspective corners'
-          }
-        >
-          {isRunning
-            ? <><Loader2 size={15} className="spin" /> Detecting…</>
-            : <><Scan size={15} /> Auto Crop</>
-          }
-        </button>
-
-        {/* Auto-apply toggle */}
-        <div className="crop-mode-sep" />
-        <button
-          className={`autocrop-toggle-btn${autoApplyAutoCrop ? ' on' : ''}`}
-          onClick={() => onGlobalsChange({ autoApplyAutoCrop: !autoApplyAutoCrop })}
-          title={
-            autoApplyAutoCrop
-              ? 'Auto-apply on select: ON — click to disable'
-              : 'Auto-apply on select: OFF — click to enable'
-          }
-          aria-pressed={autoApplyAutoCrop}
-        >
-          {autoApplyAutoCrop
-            ? <ToggleRight size={16} className="autocrop-toggle-icon on" />
-            : <ToggleLeft  size={16} className="autocrop-toggle-icon"    />
-          }
-          <span className="autocrop-toggle-label">Auto-apply</span>
-        </button>
-      </div>
-
-      {/* ── Candidate picker (shown when multiple faces detected) ── */}
-      {autoCropStatus.kind === 'candidates' && (
-        <div className="autocrop-picker">
-          <div className="autocrop-picker-header">
-            <span className="autocrop-picker-title">
-              {autoCropStatus.list.length} faces detected — pick a region:
-            </span>
+    <>
+      <section className="work" aria-label="Crop">
+        <header className="work-head">
+          <div className="work-title">
+            <h2 className="data" title={image.name}>{image.name}</h2>
+            <span className="work-position">{position}</span>
+            {status && <span className="tag" data-kind={status.kind}>{status.text}</span>}
+          </div>
+          <div className="work-tools">
+            <button type="button" className="icon-btn" title="Make a copy" aria-label="Make a copy" onClick={() => store.insertAfter(id, [duplicateItem(image)])}><Copy size={16} /></button>
             <button
-              className="autocrop-picker-dismiss"
-              onClick={() => setAutoCropStatus({ kind: 'idle' })}
-              title="Dismiss"
-            >
-              <X size={13} />
-            </button>
+              type="button" className="icon-btn" title="Start over from the original" aria-label="Start over from the original"
+              disabled={!image.crop && !image.processed}
+              onClick={() => {
+                store.resetImage(id);
+                beforeTilt.current = null;
+                setSuggestions([]);
+                setCrop(withRatio(fullCrop(original), lockedRatio, original));
+                setFit({ kind: 'image' });
+              }}
+            ><Undo2 size={16} /></button>
+            <button type="button" className="icon-btn icon-btn--danger" title="Remove from the queue" aria-label="Remove from the queue" onClick={() => store.removeImage(id)}><Trash2 size={16} /></button>
           </div>
-          <div className="autocrop-picker-list">
-            {autoCropStatus.list.map((candidate, i) => (
-              <button
-                key={i}
-                className="autocrop-candidate-btn"
-                onClick={() => handlePickCandidate(candidate)}
-                title={`Confidence: ${(candidate.faceBox.confidence * 100).toFixed(0)}%`}
-              >
-                <CandidateThumbnail
-                  dataUrl={image.originalDataUrl}
-                  region={candidate.region}
-                />
-                <span className="autocrop-candidate-label">
-                  Face {i + 1}
-                  <span className="autocrop-candidate-conf">
-                    {(candidate.faceBox.confidence * 100).toFixed(0)}%
-                  </span>
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
+        </header>
 
-      {/* ── Canvas area ── */}
-      <div className="editor-canvas-wrap">
-        <div style={{ display: cropMode === 'standard' ? 'flex' : 'none', width: '100%', height: '100%' }}>
-          <Cropper
-            ref={cropperRef}
-            src={image.originalDataUrl}
-            style={{ height: '100%', width: '100%' }}
-            initialAspectRatio={NaN}
-            aspectRatio={NaN}
-            guides={true}
-            rotatable={true}
-            scalable={true}
-            zoomable={true}
-            viewMode={1}
-            autoCropArea={1}
-            checkOrientation={false}
-            ready={onCropperReady}
-            crop={schedulePreview}
-            background={false}
-            responsive={true}
-            restore={false}
+        <div className="stage-wrap">
+          <CropStage
+            src={original.url} image={original} crop={crop} fit={fit} busy={detecting}
+            onFitChange={setFit} onCropChange={change}
           />
-        </div>
-
-        {cropMode === 'perspective' && (
-          <PerspectiveCropOverlay
-            ref={perspRef}
-            src={image.originalDataUrl}
-            rotation={rotation}
-            onChange={schedulePreview}
-          />
-        )}
-      </div>
-
-      {/* ── Controls ── */}
-      <div className="editor-controls">
-        {cropMode === 'standard' && (
-          <div className="control-row control-row--aspect">
-            <label className="control-label">Ratio</label>
-            <AspectRatioSelector
-              onRatioChange={handleRatioChange}
-              originalRatio={originalRatio}
-              forcedRatio={forcedRatio}
-              locked={ratioLocked}
-              onLockChange={(locked, ratio) =>
-                onGlobalsChange({ lockedAspectRatio: locked ? ratio : null })
-              }
-            />
-          </div>
-        )}
-
-        <div className="control-row">
-          <label className="control-label">Rotate</label>
-          <div className="rotate-controls">
-            <button className="icon-btn" onClick={handleRotateLeft}  title="Rotate -90° (Ctrl+←)"><RotateCcw size={16} /></button>
-            <input type="range" min={-180} max={180} step={1} value={rotation}
-              onChange={handleRotationChange} className="rotate-slider" />
-            <button className="icon-btn" onClick={handleRotateRight} title="Rotate +90° (Ctrl+→)"><RotateCw  size={16} /></button>
-            <input type="number" min={-180} max={180} value={rotation}
-              onChange={handleRotationChange} className="rotate-number" />
-            <span className="rotate-unit">°</span>
+          {detecting && <p className="stage-status" role="status"><Loader2 size={15} className="spin" /> Finding the {globals.autoCropMode === 'photo' ? 'photo' : 'page'}</p>}
+          <div className="stage-zoom">
+            <button type="button" className="icon-btn" aria-pressed={fit.kind === 'image'} title="Show the whole image" aria-label="Show the whole image" onClick={() => setFit({ kind: 'image' })}><Maximize size={16} /></button>
+            <button type="button" className="icon-btn" aria-pressed={fit.kind === 'crop'} title="Zoom to the crop" aria-label="Zoom to the crop" onClick={() => setFit({ kind: 'crop', corners: crop.corners })}><Focus size={16} /></button>
           </div>
         </div>
 
-        {cropMode === 'standard' && (
-          <div className="control-row">
-            <label className="control-label">Zoom</label>
-            <div className="zoom-controls">
-              <button className="icon-btn" onClick={handleZoomOut} title="Zoom out"><ZoomOut size={16} /></button>
-              <button className="icon-btn" onClick={handleZoomIn}  title="Zoom in"><ZoomIn  size={16} /></button>
-              <button className="icon-btn secondary" onClick={handleResetCrop} title="Reset crop &amp; rotation">
-                <RotateCcw size={14} /><span className="btn-label">Reset</span>
-              </button>
+        {suggestions.length > 1 && (
+          <div className="found">
+            <p>{suggestions.length} photos found</p>
+            <div className="found-list">
+              {suggestions.map((s, i) => (
+                <button
+                  key={i} type="button" className="found-item" aria-pressed={s.crop === crop}
+                  aria-label={`Use photo ${i + 1}`} onClick={() => applySuggestion(s.crop)}
+                >
+                  <CropThumbnail src={original.url} crop={s.crop} />
+                </button>
+              ))}
             </div>
+            <button type="button" className="btn" onClick={addAllAsImages}>Make each its own image</button>
           </div>
         )}
+      </section>
 
-        <div className="control-row">
-          <button
-            className={`resize-toggle-btn ${resizePanelOpen ? 'open' : ''} ${hasResizeActive ? 'has-active' : ''}`}
-            onClick={() => setResizePanelOpen((o) => !o)}
-          >
-            {resizePanelOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-            Resize &amp; Compress
-            {hasResizeActive && <span className="resize-active-dot" />}
-          </button>
-        </div>
+      <aside className="inspector" aria-label="Settings">
+        <div className="inspector-scroll">
+          <ResultPreview image={image} crop={crop} config={resizeConfig} />
 
-        {resizePanelOpen && (
-          <ResizeCompressPanel
-            config={resizeConfig}
-            onChange={handleResizeConfigChange}
-            estimatedSize={estimatedSize}
-            locked={resizeLocked}
-            onLockChange={(locked, cfg) =>
-              onGlobalsChange({ lockedResizeConfig: locked ? cfg : null })
-            }
+          <section className="panel">
+            <div className="panel-head"><h3>Auto-crop</h3></div>
+            <div className="segmented" role="group" aria-label="What to look for">
+              {MODES.map(({ mode, label, hint }) => (
+                <button key={mode} type="button" title={hint} aria-pressed={globals.autoCropMode === mode} onClick={() => setEditorGlobals({ autoCropMode: mode })}>
+                  {label}
+                </button>
+              ))}
+            </div>
+            <button type="button" className="btn btn--block" onClick={() => void autoCrop()} disabled={detecting || batchRunning}>
+              {detecting ? <Loader2 size={16} className="spin" /> : <ScanFace size={16} />} Find and straighten
+              <kbd>A</kbd>
+            </button>
+            <label className="check">
+              <input type="checkbox" checked={globals.autoApplyAutoCrop} onChange={(e) => setEditorGlobals({ autoApplyAutoCrop: e.target.checked })} />
+              Run when an image opens
+            </label>
+          </section>
+
+          <section className="panel">
+            <div className="panel-head"><h3>Frame</h3></div>
+            <div className="segmented" role="group" aria-label="How the corners move">
+              <button type="button" aria-pressed={!crop.free} title="A straight rectangle" onClick={() => change(toRectangle(crop, crop.ratio, original))}>Rectangle</button>
+              <button type="button" aria-pressed={crop.free} title="Move each corner to flatten a photo taken at an angle" onClick={() => change({ ...crop, free: true })}>Four corners</button>
+            </div>
+            <div className="turn-row">
+              <button type="button" className="icon-btn icon-btn--box" title="Turn left (Ctrl+←)" aria-label="Turn left" onClick={() => turn(-1)}><RotateCcw size={16} /></button>
+              <input
+                type="range" min={-45} max={45} step={0.1} aria-label="Straighten"
+                value={normaliseDegrees(rotation - quarter)}
+                onChange={(e) => {
+                  setHeldQuarter(quarter);
+                  straighten(quarter + Number(e.target.value), false);
+                }}
+                onPointerUp={releaseSlider} onKeyUp={releaseSlider} onBlur={() => setHeldQuarter(null)}
+              />
+              <button type="button" className="icon-btn icon-btn--box" title="Turn right (Ctrl+→)" aria-label="Turn right" onClick={() => turn(1)}><RotateCw size={16} /></button>
+              <label className="degrees">
+                <input
+                  type="number" min={-180} max={180} step={0.1} aria-label="Rotation in degrees"
+                  value={Number(rotation.toFixed(1)) + 0}
+                  onChange={(e) => straighten(Number(e.target.value), true)}
+                />°
+              </label>
+            </div>
+          </section>
+
+          <RatioPicker
+            ratio={crop.ratio} locked={globals.lockedAspectRatio !== null}
+            onChange={(ratio) => {
+              if (globals.lockedAspectRatio !== null) setEditorGlobals({ lockedAspectRatio: ratio ?? 'free' });
+              change(withRatio(crop, ratio, original));
+            }}
+            onLockChange={(locked) => setEditorGlobals({ lockedAspectRatio: locked ? crop.ratio ?? 'free' : null })}
           />
-        )}
+          <OutputPanel
+            config={resizeConfig} onChange={setResize} locked={globals.lockedResizeConfig !== null}
+            onLockChange={(locked) => {
+              if (!locked) store.setResizeConfig(id, resizeConfig);
+              setEditorGlobals({ lockedResizeConfig: locked ? resizeConfig : null });
+            }}
+          />
+        </div>
 
-        <div className="editor-actions">
-          <button className="action-btn primary" onClick={handleSave} disabled={isSaving} title="Save (Space)">
-            <Save size={16} /> Save
+        <footer className="inspector-foot">
+          {hasNext && <button type="button" className="btn" onClick={store.selectNext} disabled={saving}>Skip</button>}
+          <button type="button" className="btn btn--primary btn--grow" onClick={() => void save(true)} disabled={saving}>
+            {saving && <Loader2 size={16} className="spin" />}
+            {hasNext ? 'Save and next' : 'Save'}
+            <kbd>Space</kbd>
           </button>
-          {hasNext && (
-            <button className="action-btn success" onClick={handleSaveAndNext} disabled={isSaving}>
-              <Save size={16} /> Save &amp; Next <SkipForward size={16} /><kbd className="kbd">Space</kbd>
-            </button>
-          )}
-          {hasNext && (
-            <button className="action-btn secondary" onClick={onNext} disabled={isSaving}>
-              <SkipForward size={16} /> Skip
-            </button>
-          )}
-        </div>
-
-        <div className="kbd-hints">
-          <span className="kbd-hint"><kbd className="kbd">←</kbd><kbd className="kbd">→</kbd> Rotate 1°</span>
-          <span className="kbd-hint"><kbd className="kbd">Ctrl</kbd><kbd className="kbd">←</kbd><kbd className="kbd">→</kbd> Rotate 90°</span>
-          <span className="kbd-hint"><kbd className="kbd">Space</kbd> Save &amp; Next</span>
-        </div>
-      </div>
-    </div>
+        </footer>
+      </aside>
+    </>
   );
-}
-
-// ── CandidateThumbnail ────────────────────────────────────────────────────────
-// Renders a tiny cropped preview of a candidate region so the user can
-// visually identify which face is which before picking.
-
-interface ThumbProps {
-  dataUrl: string;
-  region: CropRegion;
-}
-
-function CandidateThumbnail({ dataUrl, region }: ThumbProps) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const img = new Image();
-    img.onload = () => {
-      const THUMB = 64;
-      const aspect = region.width / region.height;
-      const tw = aspect >= 1 ? THUMB : Math.round(THUMB * aspect);
-      const th = aspect < 1  ? THUMB : Math.round(THUMB / aspect);
-      canvas.width  = tw;
-      canvas.height = th;
-      const ctx = canvas.getContext('2d')!;
-      ctx.drawImage(
-        img,
-        region.x, region.y, region.width, region.height,
-        0, 0, tw, th,
-      );
-    };
-    img.src = dataUrl;
-  }, [dataUrl, region]);
-
-  return <canvas ref={canvasRef} className="autocrop-thumb" />;
 }

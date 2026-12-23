@@ -1,184 +1,117 @@
-/**
- * EditorApp — the full Veltrix editor experience.
- * This is the exact App.tsx logic extracted verbatim, now mounted at /editor.
- * Nothing about the editor's behaviour, state, or styling is changed.
- */
-import { useState, useCallback, useEffect } from 'react';
-import { PanelLeft } from 'lucide-react';
+import { Suspense, lazy, useMemo, useRef, useState } from 'react';
+import { Undo2 } from 'lucide-react';
 import { Toaster } from 'react-hot-toast';
 import { Analytics } from '@vercel/analytics/react';
 import { SpeedInsights } from '@vercel/speed-insights/react';
-import { useImageStore } from '../../hooks/useImageStore';
-import { Toolbar }           from '../../components/Toolbar';
-import { ImageQueue }        from '../../components/ImageQueue';
-import { ImageEditor }       from '../../components/ImageEditor';
-import { EmptyState }        from '../../components/EmptyState';
-import { RenamePage }        from '../../components/RenamePage';
-import { UndoDeleteBanner }  from '../../components/UndoDeleteBanner';
-import { PrintStudio }       from '../../printStudio/PrintStudio';
-import { generateFinalName } from '../../renameUtils';
-import type { CropData, ImageItem } from '../../types';
-import '../../App.css';
+import { EmptyState } from '../../components/EmptyState';
+import { ExportDialog } from '../../components/ExportDialog';
+import { ImageEditor } from '../../components/ImageEditor';
+import { ImageQueue } from '../../components/ImageQueue';
+import { RenamePage } from '../../components/RenamePage';
+import { TopBar } from '../../components/TopBar';
+import type { AppView } from '../../components/TopBar';
+import { Dialog } from '../../components/Dialog';
+import { finalNames } from '../../core/exportFiles';
+import { ACCEPTED_FILES } from '../../core/importFiles';
+import { nextPendingId } from '../../core/queue';
+import { useBatchAutoCrop } from '../../hooks/useBatchAutoCrop';
+import { useFileImport } from '../../hooks/useFileImport';
+import { UNDO_DELAY_MS, useImageStore } from '../../hooks/useImageStore';
+import '../../styles/editor.css';
 
-type AppView = 'editor' | 'rename' | 'print';
+const PrintStudio = lazy(() => import('../../printStudio/PrintStudio'));
 
 export default function EditorApp() {
-  const {
-    images, activeId, activeImage,
-    renameConfig, editorGlobals,
-    pendingDelete,
-    addImages, addImageItems, setActiveId, saveImage, goToNext,
-    removeImage, undoDelete, resetImage, reorderImages, duplicateImage,
-    setRenameConfig, resetRenameConfig,
-    setResizeConfig, setEditorGlobals,
-    clearAll, doneCount, pendingCount,
-  } = useImageStore();
+  const store = useImageStore();
+  const { images, activeImage, activeId, pendingDelete, ready, renameConfig, editorGlobals } = store;
+  const [view, setView] = useState<AppView>('crop');
+  const [dialog, setDialog] = useState<'export' | 'clear' | null>(null);
+  const picker = useRef<HTMLInputElement>(null);
+  const batch = useBatchAutoCrop(store);
+  const { importAll, progress: importing, dropping } = useFileImport(store.addImages);
 
-  const [view, setView] = useState<AppView>('editor');
-  const [previewDataUrl, setPreviewDataUrl] = useState<string | null>(null);
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
-  // Close sidebar when switching views or selecting a new image
-  useEffect(() => { setSidebarOpen(false); }, [view]);
-  const handleSelect = useCallback((id: string) => {
-    setActiveId(id);
-    setSidebarOpen(false);
-  }, [setActiveId]);
-
-  const hasNext = images.some((img) => img.status !== 'done' && img.id !== activeId);
-
-  const handleSave = useCallback(
-    (id: string, cropData: CropData, dataUrl: string) => saveImage(id, cropData, dataUrl),
-    [saveImage]
-  );
-
-  const handleSaveAndNext = useCallback(
-    (id: string, cropData: CropData, dataUrl: string) => { saveImage(id, cropData, dataUrl); goToNext(); },
-    [saveImage, goToNext]
-  );
-
-  const getFinalName = useCallback(
-    (img: ImageItem, index: number) => generateFinalName(img.name, index, renameConfig),
-    [renameConfig]
-  );
+  const names = useMemo(() => finalNames(images, renameConfig), [images, renameConfig]);
+  const openPicker = () => picker.current?.click();
+  const active = activeImage ?? images[0] ?? null;
 
   return (
-    <div className="app-root">
-      <Toaster
-        position="top-right"
-        toastOptions={{
-          style: {
-            background: '#1e1e2e', color: '#cdd6f4',
-            border: '1px solid #313244', borderRadius: '8px', fontSize: '13px',
-          },
-        }}
-      />
-      <Analytics />
-      <SpeedInsights />
-
-      <Toolbar
-        images={images}
-        onImport={addImages}
-        onImportItems={addImageItems}
-        onClearAll={clearAll}
-        onNavigateRename={() => setView('rename')}
-        onNavigateEditor={() => setView('editor')}
-        onNavigatePrint={() => setView('print')}
-        view={view}
-        doneCount={doneCount}
-        getFinalName={getFinalName}
-        zipFilename={editorGlobals.zipFilename}
-        onZipFilenameChange={(name) => setEditorGlobals({ zipFilename: name })}
+    <div className="app">
+      <TopBar
+        view={view} onView={setView} hasImages={images.length > 0}
+        onExport={() => setDialog('export')} onClear={() => setDialog('clear')}
       />
 
-      {view === 'rename' && (
-        <main className="app-body app-body--full">
-          <RenamePage
-            images={images}
-            config={renameConfig}
-            onChange={setRenameConfig}
-            onReset={resetRenameConfig}
-            onReorder={reorderImages}
-          />
-        </main>
-      )}
-
-      {view === 'editor' && (
-        <main className="app-body">
-          {/* Mobile sidebar toggle — only visible on small screens via CSS */}
-          <button
-            className="sidebar-toggle-btn"
-            onClick={() => setSidebarOpen(o => !o)}
-            title={sidebarOpen ? 'Close sidebar' : 'Open sidebar'}
-            aria-label={sidebarOpen ? 'Close sidebar' : 'Open sidebar'}
-          >
-            <PanelLeft size={16} />
-          </button>
-
-          {/* Tap-outside backdrop to close sidebar on mobile */}
-          {sidebarOpen && (
-            <div
-              onClick={() => setSidebarOpen(false)}
-              style={{
-                position: 'absolute', inset: 0,
-                zIndex: 19,
-                background: 'rgba(0,0,0,0.45)',
-              }}
+      {!ready ? <main className="empty" aria-busy="true" />
+        : view === 'print' ? (
+          <Suspense fallback={<main className="empty" aria-busy="true" />}>
+            <PrintStudio images={images} onImport={openPicker} importing={importing !== null} />
+          </Suspense>
+        ) : !active ? <EmptyState onImport={openPicker} importing={importing !== null} />
+          : view === 'rename' ? (
+            <RenamePage
+              images={images} names={names} config={renameConfig}
+              onChange={store.setRenameConfig} onReset={store.resetRenameConfig} onMove={store.moveImage}
             />
+          ) : (
+            <main className="editor">
+              <ImageQueue
+                images={images} names={names} activeId={active.id}
+                onSelect={store.selectImage} onRemove={store.removeImage} onMove={store.moveImage}
+                onImport={openPicker} importing={importing} batch={batch}
+              />
+              <ImageEditor
+                // A batch run saves crops behind the editor's back; remount to show them.
+                key={`${active.id}/${active.status === 'done' && batch.progress ? 'batch' : 'own'}`}
+                image={active} store={store} batchRunning={batch.progress !== null}
+                position={`${images.indexOf(active) + 1} of ${images.length}`}
+                hasNext={nextPendingId(images, activeId) !== null}
+              />
+            </main>
           )}
 
-          <ImageQueue
-            images={images}
-            activeId={activeId}
-            renameConfig={renameConfig}
-            onSelect={handleSelect}
-            onRemove={removeImage}
-            onReset={resetImage}
-            onReorder={reorderImages}
-            onDuplicate={duplicateImage}
-            doneCount={doneCount}
-            pendingCount={pendingCount}
-            previewDataUrl={previewDataUrl}
-            sidebarOpen={sidebarOpen}
-          />
-
-          <section className="editor-section">
-            {activeImage ? (
-              <ImageEditor
-                key={activeImage.id}
-                image={activeImage}
-                hasNext={hasNext}
-                editorGlobals={editorGlobals}
-                onSave={handleSave}
-                onNext={goToNext}
-                onSaveAndNext={handleSaveAndNext}
-                onResizeConfigChange={setResizeConfig}
-                onGlobalsChange={setEditorGlobals}
-                onPreviewChange={setPreviewDataUrl}
-              />
-            ) : (
-              <EmptyState hasImages={images.length > 0} onImport={addImages} />
-            )}
-          </section>
-        </main>
-      )}
+      <input
+        ref={picker} type="file" accept={ACCEPTED_FILES} multiple hidden
+        onChange={(e) => {
+          void importAll([...(e.target.files ?? [])]);
+          e.target.value = '';
+        }}
+      />
 
       {pendingDelete && (
-        <UndoDeleteBanner
-          pendingDelete={pendingDelete}
-          onUndo={undoDelete}
-        />
-      )}
-
-      {view === 'print' && (
-        <div className="ps-view">
-          <PrintStudio
-            galleryImages={images}
-            onImport={addImages}
-            onImportItems={addImageItems}
-          />
+        <div className="undo" role="status" key={pendingDelete.image.id} style={{ '--undo-time': `${UNDO_DELAY_MS}ms` } as React.CSSProperties}>
+          <span className="undo-text">Removed <span className="data">{pendingDelete.image.name}</span></span>
+          <button type="button" className="btn" onClick={store.undoRemove}><Undo2 size={15} /> Undo</button>
         </div>
       )}
+
+      {dropping && <div className="drop-hint"><p>Drop to add</p></div>}
+
+      {dialog === 'export' && (
+        <ExportDialog
+          images={images} names={names} zipFilename={editorGlobals.zipFilename}
+          onZipFilename={(zipFilename) => store.setEditorGlobals({ zipFilename })} onClose={() => setDialog(null)}
+        />
+      )}
+      {dialog === 'clear' && (
+        <Dialog
+          title={`Remove all ${images.length} images?`} onClose={() => setDialog(null)}
+          footer={(
+            <>
+              <button type="button" className="btn" onClick={() => setDialog(null)}>Keep them</button>
+              <button
+                type="button" className="btn btn--danger"
+                onClick={() => { batch.stop(); store.clearAll(); setDialog(null); }}
+              >Remove all</button>
+            </>
+          )}
+        >
+          <p>Saved crops that you have not exported are lost. The files on your computer are not touched.</p>
+        </Dialog>
+      )}
+
+      <Toaster position="bottom-center" toastOptions={{ className: 'toast' }} containerStyle={{ bottom: 'var(--toast-bottom)' }} />
+      <Analytics />
+      <SpeedInsights />
     </div>
   );
 }
