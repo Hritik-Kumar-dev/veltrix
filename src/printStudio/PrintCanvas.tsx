@@ -10,6 +10,9 @@ import { PX_PER_MM, effectivePageSize } from './units';
 const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 export const TRAY_TYPE = 'application/x-veltrix-image';
 
+/** Dragging this close to the edge of the view scrolls it, as other pages may be out of sight. */
+const SCROLL_EDGE = 56;
+
 type DragKind = 'move' | 'rotate' | ResizeHandle;
 
 interface Drag {
@@ -39,6 +42,7 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
   const pageRef = useRef<HTMLDivElement>(null);
   const drag = useRef<Drag | null>(null);
   const moved = useRef(false);
+  const pointer = useRef({ clientX: 0, clientY: 0, shiftKey: false });
   const [dropping, setDropping] = useState(false);
   const { width_mm, height_mm } = effectivePageSize(doc);
   const pxPerMm = PX_PER_MM * zoom;
@@ -58,20 +62,50 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
     onSelect(el.id);
   };
 
+  /** Runs with every frame of a drag. */
+  const scrollAtEdge = () => {
+    const page = pageRef.current;
+    const area = page?.closest('.print-area');
+    if (!drag.current || !page || !area) return;
+    const view = area.getBoundingClientRect();
+    const { clientY } = pointer.current;
+    const above = Math.max(0, view.top + SCROLL_EDGE - clientY);
+    const below = Math.max(0, clientY - (Math.min(view.bottom, window.innerHeight) - SCROLL_EDGE));
+    // Stops at the last page: the picture itself, dragged past it, would make the area ever longer.
+    const more = page.closest('.pages')!.getBoundingClientRect().bottom - view.bottom;
+    const by = above ? -above : Math.min(below, Math.max(0, more));
+    if (by) {
+      const before = area.scrollTop;
+      area.scrollBy(0, Math.max(-18, Math.min(18, by / 3)));
+      if (area.scrollTop !== before) follow();
+    }
+    requestAnimationFrame(scrollAtEdge);
+  };
+
   const move = (e: React.PointerEvent) => {
+    if (!drag.current) return;
+    e.stopPropagation();
+    pointer.current = { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey };
+    follow();
+  };
+
+  /** Bring the picture to where the pointer is now. */
+  const follow = () => {
     const now = drag.current;
     if (!now) return;
-    e.stopPropagation();
-    const { x, y } = at(e);
+    const { x, y } = at(pointer.current);
     const { kind, el } = now;
     // A click with a shaky hand is still a click.
     if (!moved.current && Math.hypot(x - now.x, y - now.y) * pxPerMm < 3) return;
-    if (!moved.current) onPlacing(true);
+    if (!moved.current) {
+      onPlacing(true);
+      if (kind === 'move') requestAnimationFrame(scrollAtEdge);
+    }
     moved.current = true;
     if (kind === 'move') onUpdate(el.id, { x_mm: el.x_mm + x - now.x, y_mm: el.y_mm + y - now.y });
     else if (kind === 'rotate') {
       let angle = el.rotation_deg + angleTo(el, x, y) - angleTo(el, now.x, now.y);
-      if (e.shiftKey) angle = Math.round(angle / 15) * 15;
+      if (pointer.current.shiftKey) angle = Math.round(angle / 15) * 15;
       onUpdate(el.id, { rotation_deg: ((((angle + 180) % 360) + 360) % 360) - 180 });
     } else onUpdate(el.id, resizeElement(el, kind, x - now.x, y - now.y));
   };

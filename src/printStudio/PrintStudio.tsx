@@ -93,14 +93,29 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
     return () => observer.disconnect();
   }, []);
   const sizes = pages.map(effectivePageSize);
-  /** Two pages side by side where there is room, so that nothing hides below the edge. */
-  const across = pages.length > 1 && room.width > 640 ? 2 : 1;
-  const caption = pages.length > 1 ? 56 : 24;
+  /** Pages stand one below the other. The top of the next one stays in sight, so that nobody misses it. */
+  const caption = pages.length > 1 ? 118 : 24;
   const fitZoom = Math.max(0.1, Math.min(
-    ((room.width - 32) / across - (across - 1) * 11) / (Math.max(...sizes.map((s) => s.width_mm)) * PX_PER_MM),
+    (room.width - 32) / (Math.max(...sizes.map((s) => s.width_mm)) * PX_PER_MM),
     (room.height - caption) / (Math.max(...sizes.map((s) => s.height_mm)) * PX_PER_MM),
   ));
   const zoom = chosenZoom ?? fitZoom;
+
+  // A picture that went to a page out of sight, or was just added there, is brought into view.
+  const selectedPage = pages.find((p) => p.elements.some((el) => el.id === studio.selected?.id))?.id;
+  useEffect(() => {
+    const area = areaRef.current;
+    const picture = area?.querySelector('[data-selected]');
+    if (!area || !picture) return;
+    const [box, view] = [picture.getBoundingClientRect(), area.getBoundingClientRect()];
+    if (box.bottom < view.top || box.top > view.bottom) picture.scrollIntoView({ block: 'center' });
+  }, [studio.selected?.id, selectedPage]);
+
+  const addPage = async () => {
+    studio.setPages(doc.group, [...pages, pageLike(pages[pages.length - 1])]);
+    await nextRender();
+    areaRef.current?.querySelector('.sheet:last-of-type')?.scrollIntoView({ block: 'center' });
+  };
 
   /** Say what happened, with a way back to the pages as they were. */
   const announce = (message: string) => {
@@ -550,7 +565,7 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
         </header>
         <div className="print-area" ref={areaRef}>
           {room.width > 0 && (
-            <div className="pages" data-many={pages.length > 1 || undefined} style={{ '--across': across } as React.CSSProperties}>
+            <div className="pages" data-many={pages.length > 1 || undefined}>
               {pages.map((p, i) => (
                 <figure key={p.id} className="sheet" data-active={p.id === doc.id || undefined} onPointerDownCapture={() => studio.openPage(p.id)}>
                   {pages.length > 1 && (
@@ -569,7 +584,7 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
                 </figure>
               ))}
               {mode === 'free' && placed.length > 0 && (
-                <button type="button" className="chip-btn pages-add" onClick={() => studio.setPages(doc.group, [...pages, pageLike(pages[pages.length - 1])])}><Plus size={14} /> Add a page</button>
+                <button type="button" className="chip-btn pages-add" onClick={() => void addPage()}><Plus size={14} /> Add a page</button>
               )}
             </div>
           )}

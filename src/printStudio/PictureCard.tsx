@@ -41,6 +41,8 @@ export function PictureCard({ element: el, image, unit, dpi, actions, onChange, 
       if (!target) return;
       const box = target.getBoundingClientRect();
       const area = work.getBoundingClientRect();
+      const view = work.querySelector('.print-area')!.getBoundingClientRect();
+      card.toggleAttribute('data-away', box.bottom < view.top || box.top > view.bottom);
       const [w, h] = [card.offsetWidth, card.offsetHeight];
       const right = area.right - box.right;
       const left = box.left - area.left;

@@ -46,8 +46,7 @@
 
 /* ── Several pages, one below the other ──────────────────────────── */
 
-.pages { display: grid; grid-template-columns: repeat(var(--across), auto); justify-items: center; gap: 14px 22px; margin: auto; }
-.pages-add { grid-column: 1 / -1; }
+.pages { display: grid; justify-items: center; gap: 14px; margin: auto; }
 .sheet { position: relative; margin: 0; }
 .sheet:has([data-selected]) { z-index: 1; }
 .sheet figcaption { max-width: none; display: flex; align-items: center; justify-content: space-between; height: 32px; color: var(--text-3); font-size: 13px; }
@@ -61,6 +60,8 @@
 /* ── The card beside a picture on the page ───────────────────────── */
 
 .picture-card { position: absolute; top: 0; left: 0; z-index: 5; display: grid; gap: 11px; width: 268px; max-height: calc(100% - 16px); padding: 10px 14px 14px; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--panel); box-shadow: 0 14px 44px rgb(0 0 0 / 0.6); }
+/* The picture is scrolled out of view. Keeps the keyboard focus, which `visibility` would drop. */
+.picture-card[data-away] { opacity: 0; pointer-events: none; }
 .card-head { display: flex; align-items: center; margin-right: -6px; }
 .card-name { flex: 1; min-width: 0; margin-right: 4px; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .card-head .icon-btn { width: 29px; height: 30px; }
