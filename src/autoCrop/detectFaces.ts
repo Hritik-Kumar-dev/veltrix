@@ -1,187 +1,138 @@
 /**
- * detectFaces.ts
+ * Face detection with MediaPipe's BlazeFace.
  *
- * Standalone face-detection utility using @mediapipe/tasks-vision FaceDetector.
- * - Fully client-side, no server calls.
- * - Model is lazy-loaded the first time detectFaces() is called, then cached
- *   for the lifetime of the page — never re-loaded between images.
- * - Input image is downscaled to at most DETECT_MAX_SIDE px on its longest
- *   side before detection (for speed). Results are scaled back to the
- *   original image's full-resolution pixel coordinates before returning.
- * - Returns an empty array (never throws) if no faces are found or if the
- *   model fails to load.
+ * The runtime and the model are served from this app's own origin, so nothing is fetched from a
+ * third party and detection keeps working offline once cached.
+ *
+ * BlazeFace sees a 128 px square. A passport photo stapled to an A4 form is a dozen pixels wide at
+ * that size, so the image is also searched in overlapping tiles, and turned on its side or upside
+ * down when nothing is found upright.
  */
 
-import {
-  FaceDetector,
-  FilesetResolver,
-} from '@mediapipe/tasks-vision';
+import type { FaceDetector } from '@mediapipe/tasks-vision';
+import wasmLoaderPath from '@mediapipe/tasks-vision/vision_wasm_internal.js?url';
+import wasmBinaryPath from '@mediapipe/tasks-vision/vision_wasm_internal.wasm?url';
+import modelAssetPath from './models/blaze_face_short_range.tflite?url';
+import { distance } from './geometry';
+import type { Point } from './geometry';
+import { renderView } from './imageView';
+import type { View } from './imageView';
 
-// ── Config ────────────────────────────────────────────────────────────────────
+const DETECT_SIDE = 384;
+const MIN_CONFIDENCE = 0.5;
+/** Tiles see more texture out of context, so they have to be surer. */
+const MIN_TILE_CONFIDENCE = 0.65;
+const MAX_FACES = 12;
 
-/** Longest side of the downscaled detection canvas (px). */
-const DETECT_MAX_SIDE = 800;
-
-/**
- * Minimum confidence threshold for a detection to be included.
- * Lower = more sensitive (more false positives).
- * Higher = stricter (may miss low-quality scans).
- */
-const MIN_CONFIDENCE = 0.4;
-
-// ── Types ─────────────────────────────────────────────────────────────────────
-
-export interface FaceBox {
-  /** Left edge in original image pixels */
-  x: number;
-  /** Top edge in original image pixels */
-  y: number;
-  /** Width in original image pixels */
-  width: number;
-  /** Height in original image pixels */
-  height: number;
-  /** Detection confidence [0..1] */
+export interface Face {
+  /** Centre of the face box in source pixels. */
+  center: Point;
+  /** Side of the face box in source pixels, roughly eyebrows to chin. */
+  size: number;
+  /** Clockwise tilt of the head in degrees, from the line between the eyes. */
+  tilt: number;
   confidence: number;
 }
 
-// ── Module-level cache ────────────────────────────────────────────────────────
+let detector: Promise<FaceDetector> | null = null;
 
-/** Cached detector instance — created on first use, reused forever after. */
-let detectorCache: FaceDetector | null = null;
-/** Promise in flight during initialization so concurrent calls don't double-load. */
-let initPromise: Promise<FaceDetector> | null = null;
+async function createDetector(): Promise<FaceDetector> {
+  const { FaceDetector } = await import('@mediapipe/tasks-vision');
+  return FaceDetector.createFromOptions(
+    { wasmLoaderPath, wasmBinaryPath },
+    { baseOptions: { modelAssetPath, delegate: 'CPU' }, runningMode: 'IMAGE', minDetectionConfidence: MIN_CONFIDENCE },
+  );
+}
 
-async function getDetector(): Promise<FaceDetector> {
-  if (detectorCache) return detectorCache;
-  if (initPromise) return initPromise;
+function getDetector(): Promise<FaceDetector> {
+  detector ??= createDetector().catch((err) => {
+    detector = null; // let the next attempt retry
+    throw err;
+  });
+  return detector;
+}
 
-  initPromise = (async () => {
-    const vision = await FilesetResolver.forVisionTasks(
-      // Use the CDN-hosted WASM bundle so we don't need to vendor it.
-      'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.0.1/wasm',
-    );
-    const detector = await FaceDetector.createFromOptions(vision, {
-      baseOptions: {
-        modelAssetPath:
-          'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite',
-        delegate: 'GPU',
-      },
-      runningMode: 'IMAGE',
-      minDetectionConfidence: MIN_CONFIDENCE,
+function detectInView(model: FaceDetector, view: View, minConfidence: number, isTile: boolean): Face[] {
+  const { width, height } = view.canvas;
+  const faces: Face[] = [];
+  for (const { boundingBox: box, categories, keypoints } of model.detect(view.canvas).detections) {
+    const confidence = categories[0]?.score ?? 0;
+    if (!box || confidence < minConfidence || keypoints.length < 2) continue;
+    const edge = 2;
+    const cut = box.originX < edge || box.originY < edge ||
+      box.originX + box.width > width - edge || box.originY + box.height > height - edge;
+    if (isTile && cut) continue; // a neighbouring tile sees all of it
+
+    const eyes = keypoints.slice(0, 2).map((k) => view.toSource({ x: k.x * width, y: k.y * height }));
+    const a = view.toSource({ x: box.originX, y: box.originY });
+    const b = view.toSource({ x: box.originX + box.width, y: box.originY + box.height });
+    faces.push({
+      center: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 },
+      size: distance(a, b) / Math.SQRT2,
+      tilt: (Math.atan2(eyes[1].y - eyes[0].y, eyes[1].x - eyes[0].x) * 180) / Math.PI,
+      confidence,
     });
-    detectorCache = detector;
-    return detector;
-  })();
-
-  try {
-    return await initPromise;
-  } finally {
-    // Clear the in-flight promise so a failed init can be retried on the
-    // next call, while a successful one just reads from detectorCache.
-    if (!detectorCache) initPromise = null;
   }
+  return faces;
 }
 
-// ── Downscale helper ──────────────────────────────────────────────────────────
-
-interface ScaledCanvas {
-  canvas: HTMLCanvasElement;
-  /** scale = detectionWidth / originalWidth */
-  scale: number;
+function dropDuplicates(faces: Face[]): Face[] {
+  const kept: Face[] = [];
+  for (const face of [...faces].sort((a, b) => b.confidence - a.confidence)) {
+    const known = kept.some((k) => distance(k.center, face.center) < 0.6 * Math.max(k.size, face.size));
+    if (!known) kept.push(face);
+  }
+  return kept.slice(0, MAX_FACES);
 }
 
-function downscaleImage(
-  img: HTMLImageElement | HTMLCanvasElement,
-  maxSide: number,
-): ScaledCanvas {
-  const origW = img instanceof HTMLImageElement ? img.naturalWidth  : img.width;
-  const origH = img instanceof HTMLImageElement ? img.naturalHeight : img.height;
-  const scale = Math.min(1, maxSide / Math.max(origW, origH));
-  const w = Math.max(1, Math.round(origW * scale));
-  const h = Math.max(1, Math.round(origH * scale));
-
-  const canvas = document.createElement('canvas');
-  canvas.width  = w;
-  canvas.height = h;
-  canvas.getContext('2d')!.drawImage(img, 0, 0, w, h);
-  return { canvas, scale };
+function searchAt(model: FaceDetector, img: HTMLImageElement, tilt: number): Face[] {
+  const { naturalWidth: w, naturalHeight: h } = img;
+  const faces: Face[] = [];
+  const long = Math.max(w, h);
+  for (const side of [long * 1.05, long * 0.5, long * 0.3]) {
+    const isTile = side < long;
+    const step = side * 0.6;
+    const count = (extent: number) => (side >= extent ? 1 : Math.ceil((extent - side) / step) + 1);
+    const cols = count(w);
+    const rows = count(h);
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        const at = (i: number, n: number, extent: number) =>
+          n === 1 ? extent / 2 : side / 2 + (i * (extent - side)) / (n - 1);
+        const view = renderView(img, {
+          center: { x: at(c, cols, w), y: at(r, rows, h) },
+          tilt, width: side, height: side, scale: DETECT_SIDE / side,
+        });
+        faces.push(...detectInView(model, view, isTile ? MIN_TILE_CONFIDENCE : MIN_CONFIDENCE, isTile));
+      }
+    }
+  }
+  return dropDuplicates(faces);
 }
-
-// ── Main export ───────────────────────────────────────────────────────────────
 
 /**
- * Detect faces in `source` and return bounding boxes in *original image*
- * pixel coordinates, sorted by confidence descending.
- *
- * Never throws — returns [] on any error.
+ * Look again at each face, centred and level, for a steadier box and eye line. The model will
+ * sometimes accept a face that is upside down, so both ways up are tried and the surer one wins.
  */
-export async function detectFaces(
-  source: HTMLImageElement | string,
-): Promise<FaceBox[]> {
-  try {
-    // Resolve data URL to an HTMLImageElement if needed
-    const img = await resolveImage(source);
-    const origW = img.naturalWidth;
-    const origH = img.naturalHeight;
-
-    // Downscale for detection
-    const { canvas: small, scale } = downscaleImage(img, DETECT_MAX_SIDE);
-
-    // Load (or reuse cached) detector
-    const detector = await getDetector();
-
-    // Run detection on the downscaled canvas
-    const result = detector.detect(small);
-
-    if (!result.detections || result.detections.length === 0) return [];
-
-    // Map bounding boxes back to original resolution and sort by confidence
-    const boxes: FaceBox[] = result.detections
-      .map((det) => {
-        const bb   = det.boundingBox!;
-        const conf = det.categories?.[0]?.score ?? 0;
-        return {
-          x:          bb.originX      / scale,
-          y:          bb.originY      / scale,
-          width:      bb.width        / scale,
-          height:     bb.height       / scale,
-          confidence: conf,
-        };
-      })
-      // Clamp to image bounds (detection can sometimes report coords outside)
-      .map((b) => ({
-        ...b,
-        x:      Math.max(0, Math.min(b.x,      origW)),
-        y:      Math.max(0, Math.min(b.y,      origH)),
-        width:  Math.min(b.width,  origW - b.x),
-        height: Math.min(b.height, origH - b.y),
-      }))
-      .filter((b) => b.width > 0 && b.height > 0)
-      .sort((a, b) => b.confidence - a.confidence);
-
-    return boxes;
-  } catch (err) {
-    console.warn('[detectFaces] detection failed, returning empty:', err);
-    return [];
-  }
+function settle(model: FaceDetector, img: HTMLImageElement, face: Face): Face {
+  const side = face.size * 2.6;
+  const again = [0, 180].flatMap((turn) => {
+    const view = renderView(img, {
+      center: face.center, tilt: face.tilt + turn, width: side, height: side, scale: DETECT_SIDE / side,
+    });
+    return detectInView(model, view, MIN_CONFIDENCE, false)
+      .filter((f) => distance(f.center, face.center) < face.size * 0.5);
+  });
+  return again.sort((a, b) => b.confidence - a.confidence)[0] ?? face;
 }
 
-// ── Helpers ───────────────────────────────────────────────────────────────────
-
-function resolveImage(source: HTMLImageElement | string): Promise<HTMLImageElement> {
-  if (typeof source !== 'string') {
-    // Already an img element — ensure it's loaded
-    if (source.complete && source.naturalWidth > 0) return Promise.resolve(source);
-    return new Promise((resolve, reject) => {
-      source.onload = () => resolve(source);
-      source.onerror = reject;
-    });
+/** Faces in `img`, largest first. Throws if the model cannot be loaded. */
+export async function detectFaces(img: HTMLImageElement): Promise<Face[]> {
+  const model = await getDetector();
+  let faces: Face[] = [];
+  for (const tilt of [0, 90, -90, 180]) {
+    faces = searchAt(model, img, tilt);
+    if (faces.length) break;
   }
-  // Data URL or URL string
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload  = () => resolve(img);
-    img.onerror = reject;
-    img.src = source;
-  });
+  return dropDuplicates(faces.map((f) => settle(model, img, f))).sort((a, b) => b.size - a.size);
 }
