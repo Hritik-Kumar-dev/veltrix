@@ -1,96 +1,56 @@
-<div align="center">
+# VeltriX
 
-# ⚡ VELTRIX
+Photograph the form, keep the passport photo. VeltriX finds the ID photo in every picture you took, straightens the angle, turns it upright and crops it to size, a whole batch at a time.
 
-### *Local-first batch image & document processing, reimagined.*
+Everything runs in the browser. Photos are never uploaded.
 
-`crop` · `align` · `compress` · `print` — all in your browser, all offline
+**[Open the app](https://veltrix-nine-alpha.vercel.app/editor)**
 
-![status](https://img.shields.io/badge/status-in%20development-8A2BE2?style=for-the-badge)
-![privacy](https://img.shields.io/badge/data-never%20leaves%20your%20device-00FFFF?style=for-the-badge)
-![platform](https://img.shields.io/badge/platform-web%20%7C%20mobile%20(soon)-FF006E?style=for-the-badge)
+![The crop screen, with a tilted photo framed and the straightened result beside it](public/app-crop.webp)
 
-</div>
+## What it does
 
----
+- **Auto-crop, ID photo.** Finds the photo by the face in it, whichever way up it is, follows its four edges, removes white print margins and corrects the camera angle. If a picture holds several photos, each can become its own image.
+- **Auto-crop, document.** Finds the outline of a page or card and flattens it.
+- **Auto-crop all.** Works through the queue and marks the results worth a second look.
+- **Manual crop.** A rectangle or four free corners, with a magnifier while dragging, fine rotation and fixed proportions (35 × 45, 25 × 35, square, custom).
+- **Output limits.** Largest width, height and file size, for one image or the whole batch.
+- **Rename.** Drag into order, then number with a prefix.
+- **Print.** Fill a page with ID photos at true size, or place images freely in mm, cm or inches. Saves PDF, PNG or JPG.
+- **Import and export.** JPG, PNG, WebP and PDF in, by file picker, drop or paste. ZIP or separate files out.
 
-## ◈ What is Veltrix?
+The original image is always kept, and work in progress is saved in the browser until you clear it.
 
-Veltrix is **not** an artistic photo editor — it's a precision instrument for the unglamorous, repetitive work of getting *images and documents* into the exact shape institutions demand. Passport photos. Scanned forms. Signatures. Batches of student IDs. The stuff that usually takes an afternoon in fifty browser tabs.
-
-Veltrix does it **locally, instantly, and privately** — nothing you process is ever uploaded to a server.
-
-> **Import → Edit → Preview → Save → Organize → Export**
-> One pipeline. Zero uploads. Full control.
-
----
-
-## ◈ Core Features
-
-| Module | What it does |
-|---|---|
-| 🖼️ **Non-Destructive Editor** | Original image and processed output are kept fully separate — edit freely, revert anytime |
-| ✂️ **Smart Crop** | Standard crop + 4-corner perspective crop with edge-midpoint handles, fine & 90° rotation |
-| 📐 **Aspect Presets** | Passport (7:9), square, and custom ratios, live-previewed |
-| 📄 **PDF Import** | Drop in a PDF, get each page as an editable item |
-| 🗂️ **Gallery Engine** | Drag-and-drop reordering, duplication, delete/undo |
-| 🗜️ **Target Compression** | Squeeze to 100KB / 200KB / 500KB / 1MB for upload-limit compliance |
-| 🏷️ **Bulk Rename** | Prefix + sequential numbering, gallery-order aware |
-| 📦 **ZIP Export** | Custom filenames, batch download |
-| 🖨️ **Print Studio** | Real-world mm/cm/inch layout on A4/A3/Legal/B4/custom pages, freeform placement, print-ready export |
-| 🎯 **Auto Crop** *(in progress)* | Photo mode (face detection + passport heuristics) & Document mode (edge/contour detection + straightening) |
-| ⚡ **Auto-Apply** *(in progress)* | Runs Auto Crop the instant an image is selected — no button press |
-
----
-
-## ◈ Design Philosophy
-
-```
-┌─────────────────────────────────────────────┐
-│  PRIVACY FIRST     →  processing stays local │
-│  SPEED              →  no round-trip to a server │
-│  PRECISION          →  built for compliance-grade output │
-│  NON-DESTRUCTIVE    →  originalDataUrl ≠ processedDataUrl │
-└─────────────────────────────────────────────┘
-```
-
-Every image carries two states under the hood:
-
-- `originalDataUrl` — the untouched source, always recoverable
-- `processedDataUrl` — the saved, edited output
-
-This means you can iterate aggressively without ever fearing data loss.
-
----
-
-## ◈ Keyboard-First Workflow
+## Shortcuts
 
 | Key | Action |
 |---|---|
-| `Space` | Save current image & advance to next |
-| `Drag` | Reorder gallery items |
+| `Space` | Save and go to the next image |
+| `A` | Auto-crop |
+| `←` `→` | Turn by 1° |
+| `Ctrl` + `←` `→` | Turn by 90° |
+| `↑` `↓` in the queue | Previous or next image |
+| `Alt` + `↑` `↓` in the queue | Move the image |
+| Arrow keys on a crop handle | Nudge it |
 
-*(More shortcuts coming as the editor matures.)*
+## Development
 
----
+```bash
+npm install
+npm run dev      # http://localhost:5173
+npm test         # unit tests
+npm run lint
+npm run build
+```
 
-## ◈ Roadmap
+Set `VITE_WINDOWS_URL` and `VITE_LINUX_URL` to show desktop download buttons on the home page.
 
-- [x] Core crop / rotate / preset editor
-- [x] PDF import & page splitting
-- [x] Bulk rename + ZIP export
-- [x] Print Studio (mm-canonical, multi-image page layout)
-- [ ] Auto Crop — Photo mode (face detection)
-- [ ] Auto Crop — Document mode (contour detection)
-- [ ] Auto-Apply toggle — full wiring
-- [ ] 📱 **Veltrix Mobile** — a standalone React Native app (`veltrixapp`), camera-first capture with instant Auto Crop, aiming for full feature parity with the web app
+| Folder | Contents |
+|---|---|
+| `src/autoCrop` | Face and border detection. `quadSearch.ts` finds the outline, `peelMargin.ts` removes print margins |
+| `src/core` | Crop geometry, rendering, encoding, storage, import and export. No React |
+| `src/components`, `src/hooks` | The editor |
+| `src/printStudio` | Page layout and PDF export |
+| `src/pages` | Home page and editor shell |
 
----
-
-<div align="center">
-
-### ◈ Built for the batch. Built for privacy. Built for speed. ◈
-
-*Veltrix — your files never leave the room.*
-
-</div>
+Face detection uses MediaPipe's BlazeFace model (Apache 2.0), served from this app. The wordmark is set in Kola, see `src/assets/fonts/Kola-LICENSE.txt`.
