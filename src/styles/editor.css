@@ -298,3 +298,9 @@
   .rename-settings { flex: none; overflow: visible; border: 0; border-bottom: 1px solid var(--line); }
   .undo { left: 12px; bottom: 82px; max-width: calc(100vw - 24px); }
 }
+
+/* Four names do not fit next to each other: only the open one is spelled out. */
+@media (max-width: 520px) {
+  .tabs button { padding: 0 9px; }
+  .tabs button:not([aria-current]) span { display: none; }
+}

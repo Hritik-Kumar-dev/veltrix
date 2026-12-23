@@ -1,0 +1,24 @@
+/* Light checks: black outlines and dark hair must stay visible on them. */
+.cut-canvas, .swatch[data-clear] { background: repeating-conic-gradient(#d9d9dd 0 25%, #f6f6f8 0 50%) 0 0 / 18px 18px; }
+
+.cut-area { position: absolute; inset: 0; display: grid; padding: 20px; overflow: auto; }
+.cut-canvas { max-width: none; margin: auto; }
+.cut-area[data-tool] .cut-canvas { touch-action: none; }
+.cut-area[data-tool='area'] .cut-canvas { cursor: crosshair; }
+.cut-area[data-tool='erase'] .cut-canvas, .cut-area[data-tool='restore'] .cut-canvas { cursor: none; }
+.cut-cursor { position: absolute; top: 0; left: 0; border: 1.5px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px #111; opacity: 0; pointer-events: none; }
+.cut-area:has(.cut-canvas:hover) .cut-cursor, .cut-area:has(.cut-canvas:active) .cut-cursor { opacity: 1; }
+
+.queue-thumb--whole { background: #fff; }
+.queue-thumb--whole img { object-fit: contain; }
+
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; }
+.swatch { position: relative; width: 36px; height: 36px; border-radius: 8px; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.16); cursor: pointer; }
+.swatch[data-clear] { background-size: 12px 12px; }
+.swatch[aria-pressed='true'], .swatch[data-active] { outline: 2px solid var(--accent); outline-offset: 2px; }
+.swatch--pick { overflow: hidden; background: conic-gradient(#e4483d, #efc63a, #58b368, #3d8fd6, #e4483d); }
+.swatch--pick input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+.swatch--pick:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.touch-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.touch-tools .btn[aria-pressed='true'] { background: var(--accent-tint); color: var(--accent); }

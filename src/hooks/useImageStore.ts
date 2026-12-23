@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
-import { DEFAULT_EDITOR_GLOBALS, DEFAULT_RENAME_CONFIG } from '../types';
-import type { EditorGlobals, ImageItem, RenameConfig, ResizeCompressConfig } from '../types';
+import { DEFAULT_EDITOR_GLOBALS, DEFAULT_RENAME_CONFIG, assetsOf } from '../types';
+import type { Cutout, EditorGlobals, Enhanced, ImageItem, RenameConfig, ResizeCompressConfig } from '../types';
 import { EMPTY_QUEUE, queueReducer } from '../core/queue';
 import type { QueueAction } from '../core/queue';
 import { releaseAsset } from '../core/assets';
@@ -103,8 +103,8 @@ export function useImageStore() {
   const held = useRef<ImageItem[]>([]);
   useEffect(() => {
     const now = pendingDelete ? [...images, pendingDelete.image] : images;
-    const inUse = new Set<ImageAsset | null>(now.flatMap((image) => [image.original, image.processed]));
-    const before = new Set(held.current.flatMap((image) => [image.original, image.processed]));
+    const inUse = new Set(now.flatMap(assetsOf));
+    const before = new Set(held.current.flatMap(assetsOf));
     for (const asset of before) if (!inUse.has(asset)) releaseAsset(asset);
     held.current = now;
   }, [images, pendingDelete]);
@@ -120,6 +120,8 @@ export function useImageStore() {
       setResizeConfig: (id: string, config: ResizeCompressConfig) => act({ type: 'setResize', id, config }),
       saveResult: (id: string, crop: Crop, result: ImageAsset, needsReview = false) =>
         act({ type: 'save', id, crop, result, needsReview }),
+      setCutout: (id: string, cutout: Cutout | null) => act({ type: 'setCutout', id, cutout }),
+      setEnhanced: (id: string, enhanced: Enhanced | null) => act({ type: 'setEnhanced', id, enhanced }),
       flagImage: (id: string, needsReview: boolean) => act({ type: 'flag', id, needsReview }),
       resetImage: (id: string) => act({ type: 'reset', id }),
       removeImage: (id: string) => act({ type: 'remove', id }),

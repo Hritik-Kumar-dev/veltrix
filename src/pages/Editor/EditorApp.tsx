@@ -19,6 +19,7 @@ import { useFileImport } from '../../hooks/useFileImport';
 import { UNDO_DELAY_MS, useImageStore } from '../../hooks/useImageStore';
 import '../../styles/editor.css';
 
+const BackgroundPage = lazy(() => import('../../background/BackgroundPage'));
 const PrintStudio = lazy(() => import('../../printStudio/PrintStudio'));
 
 export default function EditorApp() {
@@ -47,7 +48,11 @@ export default function EditorApp() {
             <PrintStudio images={images} onImport={openPicker} importing={importing !== null} />
           </Suspense>
         ) : !active ? <EmptyState onImport={openPicker} importing={importing !== null} />
-          : view === 'rename' ? (
+          : view === 'background' ? (
+            <Suspense fallback={<main className="empty" aria-busy="true" />}>
+              <BackgroundPage store={store} image={active} onImport={openPicker} importing={importing !== null} />
+            </Suspense>
+          ) : view === 'rename' ? (
             <RenamePage
               images={images} names={names} config={renameConfig}
               onChange={store.setRenameConfig} onReset={store.resetRenameConfig} onMove={store.moveImage}

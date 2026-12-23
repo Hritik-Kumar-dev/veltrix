@@ -15,6 +15,7 @@ Everything runs in the browser. Photos are never uploaded.
 - **Auto-crop all.** Works through the queue and marks the results worth a second look.
 - **Manual crop.** A rectangle or four free corners, with a magnifier while dragging, fine rotation and fixed proportions (35 × 45, 25 × 35, square, custom).
 - **Output limits.** Largest width, height and file size, for one image or the whole batch.
+- **Background.** Removes the background of photos by finding the subject, and of drawings by their plain colour, exactly to the line. Leaves it clear or puts a colour behind, with brushes to correct the result.
 - **Rename.** Drag into order, then number with a prefix.
 - **Print.** Fill a page with ID photos at true size, or place images freely in mm, cm or inches. Saves PDF, PNG or JPG.
 - **Import and export.** JPG, PNG, WebP and PDF in, by file picker, drop or paste. ZIP or separate files out.
@@ -50,7 +51,10 @@ Set `VITE_WINDOWS_URL` and `VITE_LINUX_URL` to show desktop download buttons on 
 | `src/autoCrop` | Face and border detection. `quadSearch.ts` finds the outline, `peelMargin.ts` removes print margins |
 | `src/core` | Crop geometry, rendering, encoding, storage, import and export. No React |
 | `src/components`, `src/hooks` | The editor |
+| `src/background` | Background removal. `matte.ts` cleans up the outline |
+| `src/enhance` | Colour correction |
+| `src/imaging` | Runs the image models in a worker, downloads and keeps the large one |
 | `src/printStudio` | Page layout and PDF export |
 | `src/pages` | Home page and editor shell |
 
-Face detection uses MediaPipe's BlazeFace model (Apache 2.0), served from this app. The wordmark is set in Kola, see `src/assets/fonts/Kola-LICENSE.txt`.
+Face detection uses MediaPipe's BlazeFace model (Apache 2.0), served from this app. Background removal uses ISNet (MIT), 88 MB, downloaded once from Hugging Face when first needed and kept in the browser. Only the model is downloaded; pictures stay on the device. Enlarging uses Real-ESRGAN (BSD 3-Clause), see `public/models/upscale-LICENSE.txt`. The wordmark is set in Kola, see `src/assets/fonts/Kola-LICENSE.txt`.

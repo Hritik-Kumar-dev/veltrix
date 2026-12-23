@@ -110,6 +110,8 @@ export function ImageEditor({ image, position, hasNext, store, batchRunning }: P
       name: image.name.replace(/(\.[^.]*)?$/, (ext) => `-${i + 2}${ext}`),
       crop: other,
       processed: null,
+      cutout: null,
+      enhanced: null,
       status: 'pending' as const,
       needsReview: false,
     })));

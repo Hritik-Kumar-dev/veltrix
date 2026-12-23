@@ -8,7 +8,7 @@ import type { QueueAction, QueueState } from './queue.ts';
 
 const asset = { width: 10, height: 10 } as ImageAsset;
 const item = (id: string, status: ImageItem['status'] = 'pending'): ImageItem => ({
-  id, status, name: `${id}.jpg`, original: asset, processed: null, needsReview: false, crop: null, resizeConfig: DEFAULT_RESIZE_CONFIG,
+  id, status, name: `${id}.jpg`, original: asset, processed: null, cutout: null, enhanced: null, needsReview: false, crop: null, resizeConfig: DEFAULT_RESIZE_CONFIG,
 });
 const queue = (...images: ImageItem[]): QueueState => ({ ...EMPTY_QUEUE, images, activeId: images[0]?.id ?? null });
 const run = (state: QueueState, ...actions: QueueAction[]) => actions.reduce(queueReducer, state);

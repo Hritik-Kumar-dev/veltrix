@@ -1,6 +1,13 @@
 import type { ImageItem, RenameConfig } from './types';
 
-type Named = Pick<ImageItem, 'name' | 'processed'>;
+type Named = Pick<ImageItem, 'name' | 'processed'> & Partial<Pick<ImageItem, 'cutout' | 'enhanced'>>;
+
+/** Ending that matches what is exported: cut-outs are PNG, other results JPEG, untouched files keep theirs. */
+function extension({ processed, cutout, enhanced }: Named, original: string): string {
+  const result = enhanced?.result ?? cutout?.result;
+  if (result) return result.blob.type === 'image/png' ? '.png' : '.jpg';
+  return processed ? '.jpg' : original.toLowerCase();
+}
 
 function splitName(name: string): { stem: string; ext: string } {
   const dot = name.lastIndexOf('.');
@@ -23,6 +30,5 @@ export function generateFinalName(image: Named, index: number, config: RenameCon
   const parts = [String(config.startNumber + index).padStart(config.padding, '0')];
   if (config.keepOriginalName) parts.unshift(stem);
   if (config.prefix.trim()) parts.unshift(config.prefix.trim());
-  // Saved results are always JPEG, whatever the original was.
-  return safeFileName(parts.join('_'), 'image') + (image.processed ? '.jpg' : ext.toLowerCase());
+  return safeFileName(parts.join('_'), 'image') + extension(image, ext);
 }

@@ -1,10 +1,11 @@
-import { Crop, Download, Printer, Tag, Trash2 } from 'lucide-react';
+import { Crop, Download, Eraser, Printer, Tag, Trash2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 
-export type AppView = 'crop' | 'rename' | 'print';
+export type AppView = 'crop' | 'background' | 'rename' | 'print';
 
 const VIEWS: { view: AppView; label: string; icon: React.ReactNode }[] = [
   { view: 'crop', label: 'Crop', icon: <Crop size={16} /> },
+  { view: 'background', label: 'Background', icon: <Eraser size={16} /> },
   { view: 'rename', label: 'Rename', icon: <Tag size={16} /> },
   { view: 'print', label: 'Print', icon: <Printer size={16} /> },
 ];
@@ -26,7 +27,7 @@ export function TopBar({ view, onView, hasImages, onExport, onClear }: Props) {
       </Link>
       <nav className="tabs" aria-label="Workspace">
         {VIEWS.map(({ view: v, label, icon }) => (
-          <button key={v} type="button" aria-current={view === v ? 'page' : undefined} onClick={() => onView(v)}>
+          <button key={v} type="button" aria-label={label} aria-current={view === v ? 'page' : undefined} onClick={() => onView(v)}>
             {icon} <span>{label}</span>
           </button>
         ))}

@@ -2,7 +2,7 @@
 
 import type { ImageAsset } from './assets';
 import type { Crop } from './crop';
-import type { ImageItem, PendingDelete, ResizeCompressConfig } from '../types';
+import type { Cutout, Enhanced, ImageItem, PendingDelete, ResizeCompressConfig } from '../types';
 
 export interface QueueState {
   images: ImageItem[];
@@ -19,6 +19,8 @@ export type QueueAction =
   | { type: 'setCrop'; id: string; crop: Crop }
   | { type: 'setResize'; id: string; config: ResizeCompressConfig }
   | { type: 'save'; id: string; crop: Crop; result: ImageAsset; needsReview: boolean }
+  | { type: 'setCutout'; id: string; cutout: Cutout | null }
+  | { type: 'setEnhanced'; id: string; enhanced: Enhanced | null }
   | { type: 'flag'; id: string; needsReview: boolean }
   | { type: 'reset'; id: string }
   | { type: 'remove'; id: string }
@@ -67,12 +69,16 @@ export function queueReducer(state: QueueState, action: QueueAction): QueueState
       return update(state, action.id, { resizeConfig: action.config, status: 'pending' });
     case 'save':
       return update(state, action.id, {
-        crop: action.crop, processed: action.result, status: 'done', needsReview: action.needsReview,
+        crop: action.crop, processed: action.result, cutout: null, enhanced: null, status: 'done', needsReview: action.needsReview,
       });
+    case 'setCutout':
+      return update(state, action.id, { cutout: action.cutout, enhanced: null });
+    case 'setEnhanced':
+      return update(state, action.id, { enhanced: action.enhanced });
     case 'flag':
       return update(state, action.id, { needsReview: action.needsReview });
     case 'reset':
-      return update(state, action.id, { crop: null, processed: null, status: 'pending', needsReview: false });
+      return update(state, action.id, { crop: null, processed: null, cutout: null, enhanced: null, status: 'pending', needsReview: false });
     case 'remove': {
       const index = images.findIndex((image) => image.id === action.id);
       if (index < 0) return state;

@@ -15,6 +15,8 @@ export function newItem(name: string, original: ImageAsset): ImageItem {
     name,
     original,
     processed: null,
+    cutout: null,
+    enhanced: null,
     status: 'pending',
     needsReview: false,
     crop: null,
@@ -66,5 +68,7 @@ export function duplicateItem(image: ImageItem): ImageItem {
     name,
     original: openAsset(image.original),
     processed: image.processed && openAsset(image.processed),
+    cutout: image.cutout && { ...image.cutout, result: openAsset(image.cutout.result) },
+    enhanced: image.enhanced && { ...image.enhanced, result: openAsset(image.enhanced.result) },
   };
 }

@@ -1,5 +1,6 @@
 import type { ImageAsset } from './core/assets';
 import type { Crop } from './core/crop';
+import type { ColorSettings } from './enhance/color';
 
 export type ImageStatus = 'pending' | 'done';
 
@@ -20,6 +21,27 @@ export const DEFAULT_RESIZE_CONFIG: ResizeCompressConfig = {
   maxSizeBytes: null,
 };
 
+/** The picture without its background. */
+export interface Cutout {
+  /** How much of each pixel is kept, as a grey PNG, so that it can still be touched up later. */
+  matte: Blob;
+  /** Found by its colour (drawing) or by the model (photo). */
+  method: 'photo' | 'drawing';
+  /** Colour behind the subject, or null for none. */
+  backdrop: string | null;
+  result: ImageAsset;
+}
+
+export interface EnhanceSettings extends ColorSettings {
+  /** Four times the pixels, with detail redrawn by a model. */
+  enlarge: boolean;
+}
+
+export interface Enhanced {
+  settings: EnhanceSettings;
+  result: ImageAsset;
+}
+
 export interface ImageItem {
   id: string;
   /** File name as imported. Never changed. */
@@ -28,6 +50,9 @@ export interface ImageItem {
   original: ImageAsset;
   /** The saved result, or null until the first save. */
   processed: ImageAsset | null;
+  /** Each step works on the one before it, so redoing one clears those after it. */
+  cutout: Cutout | null;
+  enhanced: Enhanced | null;
   status: ImageStatus;
   /** Auto-crop was not sure about this one; the user should look at it. */
   needsReview: boolean;
@@ -35,8 +60,17 @@ export interface ImageItem {
   resizeConfig: ResizeCompressConfig;
 }
 
-/** What to show or export for an image: the saved result, or the original before that. */
-export const currentAsset = (image: ImageItem): ImageAsset => image.processed ?? image.original;
+type Steps = Pick<ImageItem, 'original' | 'processed' | 'cutout' | 'enhanced'>;
+
+/** What the background is removed from. */
+export const croppedAsset = (image: Steps): ImageAsset => image.processed ?? image.original;
+/** What colour correction and enlarging start from. */
+export const plainAsset = (image: Steps): ImageAsset => image.cutout?.result ?? croppedAsset(image);
+/** What to show, print and export: the furthest step done. */
+export const currentAsset = (image: Steps): ImageAsset => image.enhanced?.result ?? plainAsset(image);
+/** Every image file an item holds. */
+export const assetsOf = (image: Steps): ImageAsset[] =>
+  [image.original, image.processed, image.cutout?.result, image.enhanced?.result].filter((asset) => !!asset);
 
 export interface RenameConfig {
   prefix: string;
