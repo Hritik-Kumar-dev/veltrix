@@ -13,13 +13,8 @@ interface Props {
   onMove: (id: string, to: number) => void;
 }
 
-/** Lengths of the number to choose from. */
-const DIGITS = [1, 2, 3, 4, 5];
-
 export function RenamePage({ images, names, config, onChange, onReset, onMove }: Props) {
   const { itemProps } = useReorder(onMove);
-  // A longer number saved earlier stays on offer until another length is chosen.
-  const digits = DIGITS.includes(config.padding) ? DIGITS : [...DIGITS, config.padding];
   const set = (patch: Partial<RenameConfig>) => onChange({ ...config, ...patch });
 
   return (
@@ -55,17 +50,9 @@ export function RenamePage({ images, names, config, onChange, onReset, onMove }:
           <label className="field"><span>Prefix</span>
             <input type="text" value={config.prefix} spellCheck={false} placeholder="e.g. class-7" onChange={(e) => set({ prefix: e.target.value })} />
           </label>
-          <NumberField label="First number" value={config.startNumber} min={0} max={1e9} whole live onChange={(startNumber) => set({ startNumber })} />
-          <p className="panel-label" id="digits">Digits</p>
-          <div className="options" role="group" aria-labelledby="digits">
-            {digits.map((n) => (
-              <button
-                key={n} type="button" className="option data" aria-pressed={config.padding === n}
-                aria-label={`${n} ${n === 1 ? 'digit' : 'digits'}`} onClick={() => set({ padding: n })}
-              >
-                {'1'.padStart(n, '0')}
-              </button>
-            ))}
+          <div className="field-row">
+            <NumberField label="First number" value={config.startNumber} min={0} max={1e9} whole live onChange={(startNumber) => set({ startNumber })} />
+            <NumberField label="Digits" value={config.padding} min={1} max={10} whole live onChange={(padding) => set({ padding })} />
           </div>
           <label className="check">
             <input type="checkbox" checked={config.keepOriginalName} onChange={(e) => set({ keepOriginalName: e.target.checked })} />
