@@ -57,6 +57,22 @@
 .run-steps .segmented button { flex: none; min-width: 104px; padding: 0 16px; }
 .run-steps .icon-btn { width: 40px; height: 40px; background: var(--panel); }
 
+/* ── Launch video ── */
+
+/* Never taller than the window, so the whole picture is in view while it plays. */
+.film { width: min(var(--wide), 100% - 2 * var(--edge), (100svh - 200px) * 16 / 9); min-width: min(100% - 2 * var(--edge), 560px); margin: clamp(56px, 7vw, 104px) auto 0; }
+.landing .film { scroll-margin-top: 92px; }
+.film h2 { margin-bottom: clamp(20px, 2.4vw, 32px); }
+.film-frame { position: relative; border-radius: 14px; overflow: hidden; outline: 1px solid var(--line); background: var(--stage); }
+.film video { width: 100%; height: auto; aspect-ratio: 16 / 9; }
+.film-play { position: absolute; inset: 0; display: grid; place-items: center; width: 100%; }
+.film-play span { display: grid; place-items: center; width: clamp(64px, 7.4vw, 96px); aspect-ratio: 1; border-radius: 50%; background: var(--accent); color: var(--on-accent); box-shadow: 0 8px 32px rgb(0 0 0 / 0.5); transition: transform 0.2s var(--ease), background 0.12s; }
+.film-play svg { margin-left: 4px; }
+.film-play:hover span { background: var(--accent-hover); transform: scale(1.06); }
+.film-play:active span { transform: scale(0.96); }
+.film-play:focus-visible { outline: none; }
+.film-play:focus-visible span { outline: 3px solid var(--text); outline-offset: 3px; }
+
 /* ── Crop ── */
 
 .batch-head { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: end; gap: 24px clamp(32px, 6vw, 96px); margin-bottom: clamp(32px, 4vw, 56px); }

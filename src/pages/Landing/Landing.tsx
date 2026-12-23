@@ -1,5 +1,6 @@
 import { ArrowRight, Download } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { Film } from './Film';
 import { PackedPaper } from './PackedPaper';
 import { PassportSheet } from './PassportSheet';
 import { Repair } from './Repair';
@@ -28,6 +29,7 @@ export default function Landing() {
       <header className="landing-bar">
         <Link to="/" className="brand"><img src="/veltrix-mark.webp" alt="" width={34} height={34} /><span>VeltriX</span></Link>
         <nav aria-label="On this page">
+          <a href="#video">Video</a>
           <a href="#crop">Crop</a>
           <a href="#background">Background</a>
           <a href="#print">Print</a>
@@ -47,6 +49,8 @@ export default function Landing() {
             </div>
           </div>
         </section>
+
+        <Film />
 
         <section className="batch" id="crop">
           <div className="batch-head">
