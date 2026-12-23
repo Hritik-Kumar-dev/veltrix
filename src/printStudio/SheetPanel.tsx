@@ -30,8 +30,7 @@ export function SheetPanel({ count, onFill }: Props) {
   const { width, height } = SIZES[size];
 
   return (
-    <section className="panel">
-      <div className="panel-head"><h3>Photo sheet</h3></div>
+    <>
       <label className="field"><span>Photo size</span>
         <select value={size} onChange={(e) => setSize(Number(e.target.value))}>
           {SIZES.map((s, i) => <option key={s.label} value={i}>{s.label}</option>)}
@@ -45,6 +44,6 @@ export function SheetPanel({ count, onFill }: Props) {
         <Grid2x2Plus size={16} />
         <span>Fill page{count > 0 && ` from ${count} ${count === 1 ? 'photo' : 'photos'}`}</span>
       </button>
-    </section>
+    </>
   );
 }

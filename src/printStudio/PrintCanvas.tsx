@@ -6,6 +6,7 @@ import type { ResizeHandle } from './layout';
 import { placedElements } from './renderPage';
 import type { PrintDocument, PrintElement } from './types';
 import { PX_PER_MM, effectivePageSize } from './units';
+import { UsedPaper } from './UsedPaper';
 
 const HANDLES: ResizeHandle[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 export const TRAY_TYPE = 'application/x-veltrix-image';
@@ -107,6 +108,7 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
         onDropImage(imageId, x, y);
       }}
     >
+      {doc.used && <UsedPaper used={doc.used} />}
       {placedElements(doc, images).map(({ el, image }) => {
         const selected = el.id === selectedId;
         return (

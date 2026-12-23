@@ -24,6 +24,8 @@ export interface PrintElement {
   lockAspect: boolean;
   /** Higher is on top. */
   zIndex: number;
+  /** Pictures arranged in one go, possibly over several pages, share this. */
+  batch?: string;
 }
 
 export interface PrintDocument {
@@ -33,4 +35,15 @@ export interface PrintDocument {
   portrait: boolean;
   elements: PrintElement[];
   exportSettings: { dpi: number };
+  /** Paper that is printed already, as a packed grid of 1 mm cells. */
+  used?: string;
+}
+
+/** How large a picture is printed, and how often. */
+export interface PrintSize {
+  width_mm: number;
+  height_mm: number;
+  /** Which side was asked for. The other follows the picture's proportions, unless both are fixed. */
+  fixed: 'width' | 'height' | 'both';
+  copies: number;
 }

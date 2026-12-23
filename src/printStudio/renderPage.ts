@@ -3,6 +3,7 @@ import { toBlob } from '../core/encode';
 import { newCanvas } from '../core/renderCrop';
 import { currentAsset } from '../types';
 import type { ImageItem } from '../types';
+import { pictureBox } from './layout';
 import type { PrintDocument, PrintElement } from './types';
 import { effectivePageSize } from './units';
 
@@ -13,7 +14,9 @@ export function placedElements(doc: PrintDocument, images: ImageItem[]): { el: P
     .sort((a, b) => a.zIndex - b.zIndex)
     .flatMap((el) => {
       const image = byId.get(el.sourceImageId);
-      return image ? [{ el, image }] : [];
+      if (!image) return [];
+      const { width, height } = currentAsset(image);
+      return [{ el: pictureBox(el, width / height), image }];
     });
 }
 

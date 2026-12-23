@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { rotateAround } from '../autoCrop/geometry.ts';
-import { pdfPlacement, resizeElement, sheetSlots } from './layout.ts';
+import { pdfPlacement, pictureBox, printDpi, resizeElement, resolveSize, sheetSlots } from './layout.ts';
 import type { ResizeHandle } from './layout.ts';
 import type { PrintElement } from './types.ts';
 
@@ -48,5 +48,24 @@ describe('page layout', () => {
 
   it('makes no slots when the photo is larger than the page', () => {
     expect(sheetSlots({ pageWidth: 100, pageHeight: 100, width: 120, height: 40, gap: 0, margin: 0 })).toEqual([]);
+  });
+});
+
+describe('printed sizes', () => {
+  it('keeps the side that was asked for and follows the picture with the other', () => {
+    expect(resolveSize({ width_mm: 62.5, height_mm: 1, fixed: 'width', copies: 2 }, 0.5)).toMatchObject({ width_mm: 62.5, height_mm: 125 });
+    expect(resolveSize({ width_mm: 1, height_mm: 40, fixed: 'height', copies: 1 }, 2)).toMatchObject({ width_mm: 80, height_mm: 40 });
+    expect(resolveSize({ width_mm: 70, height_mm: 40, fixed: 'both', copies: 1 }, 1)).toMatchObject({ width_mm: 70, height_mm: 40 });
+    expect(resolveSize(undefined, 0.5)).toMatchObject({ width_mm: 40, height_mm: 80, copies: 1 });
+  });
+
+  it('never stretches a picture that changed shape after it was placed', () => {
+    const el = { id: 'a', sourceImageId: 'i', x_mm: 10, y_mm: 10, width_mm: 60, height_mm: 60, rotation_deg: 0, lockAspect: true, zIndex: 1 };
+    expect(pictureBox(el, 0.5)).toMatchObject({ x_mm: 25, y_mm: 10, width_mm: 30, height_mm: 60 });
+    expect(pictureBox({ ...el, lockAspect: false }, 0.5)).toMatchObject({ width_mm: 60, height_mm: 60 });
+  });
+
+  it('knows how sharp a print will be', () => {
+    expect(printDpi({ width: 300, height: 600 }, 25.4, 50.8)).toBe(300);
   });
 });

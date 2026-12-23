@@ -1,6 +1,6 @@
 /** Placing, resizing and rotating things on a page. Pure, in millimetres. */
 
-import type { PrintElement } from './types';
+import type { PrintElement, PrintSize } from './types';
 
 export type ResizeHandle = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
 type Box = Pick<PrintElement, 'x_mm' | 'y_mm' | 'width_mm' | 'height_mm'>;
@@ -52,6 +52,34 @@ export function fitInside(ratio: number, maxWidth: number, maxHeight: number): {
   const width = Math.min(maxWidth, maxHeight * ratio);
   return { width, height: width / ratio };
 }
+
+/** Where the picture itself sits in its element: a picture that changed shape since is never stretched. */
+export function pictureBox<T extends PrintElement>(el: T, ratio: number): T {
+  if (!el.lockAspect || Math.abs(el.width_mm / el.height_mm / ratio - 1) < 0.01) return el;
+  const { width, height } = fitInside(ratio, el.width_mm, el.height_mm);
+  return {
+    ...el, width_mm: width, height_mm: height,
+    x_mm: el.x_mm + (el.width_mm - width) / 2, y_mm: el.y_mm + (el.height_mm - height) / 2,
+  };
+}
+
+/** The size to print at: the side asked for, with the other in proportion. */
+export function resolveSize(size: PrintSize | undefined, ratio: number): PrintSize {
+  if (!size) return { ...sizeByLongest(ratio, DEFAULT_LONGEST), copies: 1 };
+  if (size.fixed === 'width') return { ...size, height_mm: size.width_mm / ratio };
+  if (size.fixed === 'height') return { ...size, width_mm: size.height_mm * ratio };
+  return size;
+}
+
+const DEFAULT_LONGEST = 80;
+
+export const sizeByLongest = (ratio: number, longest: number): Omit<PrintSize, 'copies'> => (ratio >= 1
+  ? { width_mm: longest, height_mm: longest / ratio, fixed: 'width' }
+  : { width_mm: longest * ratio, height_mm: longest, fixed: 'height' });
+
+/** Pixels per inch at a printed size. */
+export const printDpi = (pixels: { width: number; height: number }, width_mm: number, height_mm: number): number =>
+  Math.round(Math.min(pixels.width / width_mm, pixels.height / height_mm) * 25.4);
 
 export interface SheetSpec {
   pageWidth: number;

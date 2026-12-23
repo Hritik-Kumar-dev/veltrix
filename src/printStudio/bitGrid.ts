@@ -101,3 +101,9 @@ export function unpackGrid(packed: string): BitGrid {
   new Uint8Array(g.words.buffer).set(Uint8Array.from(text, (c) => c.charCodeAt(0)));
   return g;
 }
+
+/** Share of a stored sheet that is still blank, 0 to 1. */
+export function freeShare(packed: string): number {
+  const grid = unpackGrid(packed);
+  return 1 - countCells(grid) / (grid.width * grid.height);
+}

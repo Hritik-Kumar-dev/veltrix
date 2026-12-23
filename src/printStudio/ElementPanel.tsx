@@ -1,18 +1,21 @@
 import { ArrowDown, ArrowUp, Copy, Trash2 } from 'lucide-react';
 import type { DisplayUnit, PrintElement } from './types';
 import { NumberField } from '../components/NumberField';
+import { LOW_DPI } from './ArrangePanel';
 import { displayToMm, mmToDisplay } from './units';
 
 interface Props {
   element: PrintElement;
   unit: DisplayUnit;
+  /** Pixels per inch at this size. */
+  dpi: number;
   onUpdate: (patch: Partial<Omit<PrintElement, 'id'>>) => void;
   onDelete: () => void;
   onDuplicate: () => void;
   onRestack: (direction: 1 | -1) => void;
 }
 
-export function ElementPanel({ element: el, unit, onUpdate, onDelete, onDuplicate, onRestack }: Props) {
+export function ElementPanel({ element: el, unit, dpi, onUpdate, onDelete, onDuplicate, onRestack }: Props) {
   const aspect = el.width_mm / el.height_mm;
   const step = unit === 'mm' ? 1 : 0.1;
   const min = mmToDisplay(1, unit);
@@ -30,7 +33,7 @@ export function ElementPanel({ element: el, unit, onUpdate, onDelete, onDuplicat
   return (
     <section className="panel">
       <div className="panel-head">
-        <h3>Selected image</h3>
+        <h3>Selected image <span className={dpi < LOW_DPI ? 'size-warning' : 'panel-value data'}>{dpi} dpi</span></h3>
         <div className="panel-tools">
           <button type="button" className="icon-btn" title="Bring forward" aria-label="Bring forward" onClick={() => onRestack(1)}><ArrowUp size={15} /></button>
           <button type="button" className="icon-btn" title="Send backward" aria-label="Send backward" onClick={() => onRestack(-1)}><ArrowDown size={15} /></button>

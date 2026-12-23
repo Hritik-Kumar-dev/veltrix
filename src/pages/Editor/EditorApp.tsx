@@ -45,7 +45,7 @@ export default function EditorApp() {
       {!ready ? <main className="empty" aria-busy="true" />
         : view === 'print' ? (
           <Suspense fallback={<main className="empty" aria-busy="true" />}>
-            <PrintStudio images={images} onImport={openPicker} importing={importing !== null} />
+            <PrintStudio images={images} onEnhanced={store.setEnhanced} onImport={openPicker} importing={importing !== null} />
           </Suspense>
         ) : !active ? <EmptyState onImport={openPicker} importing={importing !== null} />
           : view === 'background' ? (

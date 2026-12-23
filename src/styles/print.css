@@ -35,6 +35,40 @@
 .placed-handle--w { top: 50%; left: 0; cursor: ew-resize; }
 .placed-handle--rotate { top: -24px; left: 50%; border-radius: 50%; background: #b26a00; cursor: grab; }
 
+.page-used { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+
+/* ── Sizes, one line per picture ─────────────────────────────────── */
+
+.size-all { display: flex; align-items: flex-end; gap: 8px; }
+.size-list { display: grid; gap: 6px; max-height: 292px; margin: 0 -6px; padding: 2px 6px; overflow-y: auto; overscroll-behavior: contain; }
+.size-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) 22px minmax(0, 1fr) 50px; align-items: center; gap: 5px; }
+.size-row--head { color: var(--text-3); font-size: 12px; }
+.size-row input[type='number'] { padding: 0 7px; }
+.size-thumb { display: grid; place-items: center; width: 32px; height: 32px; overflow: hidden; border-radius: 5px; background: #fff; }
+.size-thumb img { max-width: 100%; max-height: 100%; }
+.size-link.icon-btn { width: 22px; }
+.size-warning { color: var(--accent); font-size: 12px; font-weight: 400; }
+.size-row .size-warning { grid-column: 2 / -1; }
+
+.toast-undo { display: flex; align-items: center; gap: 10px; }
+
+/* ── Improve a picture ───────────────────────────────────────────── */
+
+.dialog--wide { width: min(880px, calc(100vw - 28px)); }
+.enhance { display: grid; grid-template-columns: minmax(0, 1fr) 264px; gap: 22px; }
+.enhance-view { display: grid; justify-items: center; align-content: center; gap: 8px; min-height: 300px; padding: 12px; border-radius: 9px; background: var(--stage); }
+.enhance-view canvas { max-width: 100%; max-height: min(56dvh, 520px); }
+.enhance-controls { display: grid; align-content: start; justify-items: start; gap: 9px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.slider { display: grid; grid-template-columns: 1fr 56px; align-items: center; width: 100%; color: var(--text-2); font-size: 13px; }
+.slider input[type='number'] { height: 26px; padding: 0 6px; text-align: right; }
+.slider input[type='range'] { grid-column: 1 / -1; height: 24px; }
+
+@media (max-width: 720px) {
+  .enhance { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .enhance-view { min-height: 0; }
+  .enhance-view canvas { max-height: 34dvh; }
+}
+
 @media (max-width: 1080px) {
   .print { grid-template-columns: 168px minmax(0, 1fr) 280px; }
 }

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { loadSettings, saveSettings } from '../core/storage';
-import type { DisplayUnit, PrintDocument, PrintElement } from './types';
+import type { DisplayUnit, PrintDocument, PrintElement, PrintSize } from './types';
 import { createDocument } from './units';
 
 const STORAGE_KEY = 'narayan_print_studio';
@@ -9,6 +9,8 @@ interface Saved {
   documents: PrintDocument[];
   activeDocId: string | null;
   displayUnit: DisplayUnit;
+  /** By image id. */
+  sizes: Record<string, PrintSize>;
 }
 
 interface State extends Saved {
@@ -16,7 +18,7 @@ interface State extends Saved {
 }
 
 function loadState(): State {
-  const saved = loadSettings<Saved>(STORAGE_KEY, { documents: [], activeDocId: null, displayUnit: 'mm' });
+  const saved = loadSettings<Saved>(STORAGE_KEY, { documents: [], activeDocId: null, displayUnit: 'mm', sizes: {} });
   const documents = saved.documents.length ? saved.documents : [createDocument('Layout 1')];
   const known = documents.some((doc) => doc.id === saved.activeDocId);
   return { ...saved, documents, activeDocId: known ? saved.activeDocId : documents[0].id, selectedId: null };
@@ -26,11 +28,11 @@ const topOf = (doc: PrintDocument) => Math.max(0, ...doc.elements.map((el) => el
 
 export function usePrintStudio() {
   const [state, setState] = useState<State>(loadState);
-  const { documents, activeDocId, displayUnit, selectedId } = state;
+  const { documents, activeDocId, displayUnit, selectedId, sizes } = state;
 
   useEffect(
-    () => saveSettings(STORAGE_KEY, { documents, activeDocId, displayUnit } satisfies Saved),
-    [documents, activeDocId, displayUnit],
+    () => saveSettings(STORAGE_KEY, { documents, activeDocId, displayUnit, sizes } satisfies Saved),
+    [documents, activeDocId, displayUnit, sizes],
   );
 
   const actions = useMemo(() => {
@@ -57,6 +59,10 @@ export function usePrintStudio() {
       }),
       updateDocument: (patch: Partial<Omit<PrintDocument, 'id' | 'elements'>>) => editDoc((doc) => ({ ...doc, ...patch })),
       setUnit: (unit: DisplayUnit) => setState((now) => ({ ...now, displayUnit: unit })),
+      setSizes: (patch: Record<string, PrintSize>) => setState((now) => ({ ...now, sizes: { ...now.sizes, ...patch } })),
+      /** Replace pages as a whole, after arranging or printing. */
+      setDocuments: (next: PrintDocument[], activeId: string) =>
+        setState((now) => ({ ...now, documents: next, activeDocId: activeId, selectedId: null })),
       select: (id: string | null) => setState((now) => ({ ...now, selectedId: id })),
 
       addElements: (added: Omit<PrintElement, 'id' | 'zIndex'>[]) => {
@@ -94,7 +100,7 @@ export function usePrintStudio() {
 
   const doc = documents.find((d) => d.id === activeDocId) ?? documents[0];
   return {
-    documents, doc, displayUnit, ...actions,
+    documents, doc, displayUnit, sizes, ...actions,
     selected: doc.elements.find((el) => el.id === selectedId) ?? null,
   };
 }
