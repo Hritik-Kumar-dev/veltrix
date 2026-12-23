@@ -1,20 +1,17 @@
-import { Routes, Route, Navigate } from 'react-router-dom';
-import Landing    from './pages/Landing/Landing';
-import EditorApp  from './pages/Editor/EditorApp';
+import { Suspense, lazy } from 'react';
+import { Navigate, Route, Routes } from 'react-router-dom';
+import Landing from './pages/Landing/Landing';
 
-/**
- * App — top-level router.
- *
- * /         → Landing page (animated card-fan intro)
- * /editor   → Full Veltrix editor (all existing features, unchanged)
- * *         → Redirect unknown paths to /
- */
+const EditorApp = lazy(() => import('./pages/Editor/EditorApp'));
+
 export default function App() {
   return (
-    <Routes>
-      <Route path="/"       element={<Landing />} />
-      <Route path="/editor" element={<EditorApp />} />
-      <Route path="*"       element={<Navigate to="/" replace />} />
-    </Routes>
+    <Suspense>
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route path="/editor" element={<EditorApp />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </Suspense>
   );
 }
