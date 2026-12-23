@@ -6,6 +6,7 @@ import threadUrl from 'onnxruntime-web/ort-wasm-simd-threaded.mjs?url';
 import wasmUrl from 'onnxruntime-web/ort-wasm-simd-threaded.wasm?url';
 import { cutOut, edgeRadius, keyOut, plainBackdrop, refineMatte } from '../background/matte.ts';
 import type { Matte } from '../background/matte.ts';
+import { bleed, copyAlpha } from './alpha.ts';
 import { correct, measureLevels } from '../enhance/color.ts';
 import type { ColorSettings, Pixels } from '../enhance/color.ts';
 import { CUTOUT_MODEL, DownloadError, UPSCALE_MODELS, fetchModel, loadModelFile } from './modelFile.ts';
@@ -84,12 +85,14 @@ async function run(request: ImagingRequest): Promise<Pixels | MatteResult> {
       const levels = measureLevels(pixels);
       let picture = pixels;
       if (enlarge) {
+        bleed(pixels);
         const kind = isDrawing(pixels) ? 'drawing' : 'photo';
         const net = await session(kind, () => fetchModel(UPSCALE_MODELS[kind]));
         picture = await upscale(pixels, async (input, width, height) => {
           const output = await net.run({ input: new ort.Tensor('float32', input, [1, 3, height, width]) });
           return output.output.data as Float32Array;
         }, (share) => report('work', share));
+        copyAlpha(pixels, picture);
       }
       correct(picture, color, levels, Math.max(1, Math.max(picture.width, picture.height) / 1200));
       return picture;
