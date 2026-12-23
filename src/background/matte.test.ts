@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Pixels } from '../enhance/color';
-import { cutOut, dropSpecks, keyOut, plainBackdrop, refineMatte, resizeMatte, settle, visibleBox } from './matte';
+import { cutOut, dropSpecks, eraseArea, keyOut, plainBackdrop, refineMatte, resizeMatte, settle, trimRim, visibleBox } from './matte';
 
 const SIZE = 120;
 const RED = [200, 30, 40];
@@ -37,6 +37,13 @@ describe('drawings on a plain background', () => {
   });
 });
 
+describe('erasing one area', () => {
+  it('takes the white middle out and nothing else', () => {
+    const left = eraseArea(disc([255, 255, 255]), 60, 60);
+    expect([left[at(60, 60)], left[at(60, 30)], left[at(5, 5)]]).toEqual([0, 1, 1]);
+  });
+});
+
 describe('clean edges', () => {
   it('leaves no rim of the old background', () => {
     const pixels = disc([20, 220, 60], 0);
@@ -59,6 +66,15 @@ describe('clean edges', () => {
     // Average distance from the true outline, in pixels.
     expect(refined).toBeLessThan(0.55);
     expect(refined).toBeLessThan(error(resizeMatte(rough, small, small, SIZE, SIZE)) * 0.7);
+  });
+
+  it('trims a rim of background that came along', () => {
+    const pixels = disc([20, 40, 30], 0);
+    const wide = Float32Array.from({ length: SIZE * SIZE }, (_, i) => cover(i % SIZE, Math.floor(i / SIZE), 43));
+    const matte = trimRim(wide, pixels, 3);
+    expect(matte[at(60, 18)]).toBeLessThan(0.1);
+    expect(matte[at(60, 22)]).toBeGreaterThan(0.9);
+    expect(matte[at(60, 60)]).toBe(1);
   });
 
   it('decides half see-through areas but keeps soft edges soft', () => {
