@@ -1,56 +1,28 @@
-import type { RenameConfig } from './types';
+import type { ImageItem, RenameConfig } from './types';
 
-/**
- * Given an ImageItem's original name, its 0-based position index,
- * and the active RenameConfig, return the generated final filename.
- *
- * Examples:
- *   prefix="vacation", keepOriginal=false, start=1, padding=3, index=0
- *   → "vacation_001.jpg"
- *
- *   prefix="product", keepOriginal=true, start=5, padding=2, index=0
- *   → "product_my-photo_05.jpg"
- *
- *   prefix="", keepOriginal=false, start=1, padding=1, index=2
- *   → "3.jpg"
- */
-export function generateFinalName(
-  originalName: string,
-  index: number,
-  config: RenameConfig
-): string {
-  const { prefix, keepOriginalName, startNumber, padding } = config;
+type Named = Pick<ImageItem, 'name' | 'processed'>;
 
-  // Extract extension (with dot), e.g. ".jpg"
-  const dotIdx = originalName.lastIndexOf('.');
-  const ext = dotIdx !== -1 ? originalName.slice(dotIdx) : '';
-  const stem = dotIdx !== -1 ? originalName.slice(0, dotIdx) : originalName;
-
-  // Build padded number
-  const num = startNumber + index;
-  const padded = String(num).padStart(padding, '0');
-
-  // Assemble parts
-  const parts: string[] = [];
-
-  if (prefix.trim()) parts.push(prefix.trim());
-  if (keepOriginalName) parts.push(stem);
-  parts.push(padded);
-
-  return parts.join('_') + ext;
+function splitName(name: string): { stem: string; ext: string } {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 ? { stem: name.slice(0, dot), ext: name.slice(dot) } : { stem: name, ext: '' };
 }
 
-/**
- * Generate final names for a full ordered list of images.
- * Returns a Map<id, finalName> for O(1) lookups.
- */
-export function generateAllFinalNames(
-  images: { id: string; name: string }[],
-  config: RenameConfig
-): Map<string, string> {
-  const map = new Map<string, string>();
-  images.forEach((img, idx) => {
-    map.set(img.id, generateFinalName(img.name, idx, config));
-  });
-  return map;
+/** Characters no common file system or ZIP tool trips over. */
+export function safeFileName(raw: string, fallback: string): string {
+  const cleaned = raw
+    // eslint-disable-next-line no-control-regex
+    .replace(/[/\\:*?"<>|\u0000-\u001f]/g, '_')
+    .replace(/\s+/g, ' ')
+    .replace(/^[.\s]+|[.\s]+$/g, '');
+  return cleaned || fallback;
+}
+
+/** The name an image is exported under, e.g. "class-7_001.jpg". */
+export function generateFinalName(image: Named, index: number, config: RenameConfig): string {
+  const { stem, ext } = splitName(image.name);
+  const parts = [String(config.startNumber + index).padStart(config.padding, '0')];
+  if (config.keepOriginalName) parts.unshift(stem);
+  if (config.prefix.trim()) parts.unshift(config.prefix.trim());
+  // Saved results are always JPEG, whatever the original was.
+  return safeFileName(parts.join('_'), 'image') + (image.processed ? '.jpg' : ext.toLowerCase());
 }

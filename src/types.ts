@@ -1,27 +1,15 @@
-export type ImageStatus = 'pending' | 'editing' | 'done';
+import type { ImageAsset } from './core/assets';
+import type { Crop } from './core/crop';
 
-export interface CropData {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  rotate: number;
-  scaleX: number;
-  scaleY: number;
-}
+export type ImageStatus = 'pending' | 'done';
 
-/**
- * Resize & Compress settings stored per image.
- * null means "use original dimensions / no size limit".
- */
 export interface ResizeCompressConfig {
-  /** Target max width in pixels. null = no constraint. */
+  /** Largest width in pixels. null = no limit. */
   maxWidth: number | null;
-  /** Target max height in pixels. null = no constraint. */
+  /** Largest height in pixels. null = no limit. */
   maxHeight: number | null;
-  /** Whether to lock the output aspect ratio when only one dimension is set. */
   maintainAspectRatio: boolean;
-  /** Target max file size in bytes. null = no constraint. */
+  /** Largest file size in bytes. null = no limit. */
   maxSizeBytes: number | null;
 }
 
@@ -33,35 +21,28 @@ export const DEFAULT_RESIZE_CONFIG: ResizeCompressConfig = {
 };
 
 export interface ImageItem {
-  /** Unique identifier */
   id: string;
-  /** Original file name (never mutated) */
+  /** File name as imported. Never changed. */
   name: string;
-  /** Base64 data URL of the original image */
-  originalDataUrl: string;
-  /** Base64 data URL of the processed/exported image (set after Save) */
-  processedDataUrl: string | null;
-  /** Processing status */
+  /** The imported image. Never changed. */
+  original: ImageAsset;
+  /** The saved result, or null until the first save. */
+  processed: ImageAsset | null;
   status: ImageStatus;
-  /** Saved crop/rotate state so editing can resume */
-  cropData: CropData | null;
-  /** Resize & Compress settings for this image */
+  /** Auto-crop was not sure about this one; the user should look at it. */
+  needsReview: boolean;
+  crop: Crop | null;
   resizeConfig: ResizeCompressConfig;
-  /** Timestamp when added */
-  addedAt: number;
-  /** Timestamp when marked done */
-  doneAt: number | null;
 }
 
-/** Configuration for the bulk rename feature */
+/** What to show or export for an image: the saved result, or the original before that. */
+export const currentAsset = (image: ImageItem): ImageAsset => image.processed ?? image.original;
+
 export interface RenameConfig {
-  /** Custom prefix string, e.g. "vacation" */
   prefix: string;
-  /** If true, keep the original stem in the generated name */
   keepOriginalName: boolean;
-  /** The number to start counting from */
   startNumber: number;
-  /** Zero-padding width, e.g. 3 → "001" */
+  /** Digits in the number: 3 gives 001. */
   padding: number;
 }
 
@@ -72,58 +53,31 @@ export const DEFAULT_RENAME_CONFIG: RenameConfig = {
   padding: 3,
 };
 
-/** Which Auto Crop detection pipeline to use. */
+/** photo: ID photos, found by face and border. document: the outline of a sheet or card. */
 export type AutoCropMode = 'photo' | 'document';
 
-/**
- * Editor-wide settings that persist across images when locked.
- * Stored separately from per-image state so they survive image switches.
- */
+/** Settings that apply to every image. */
 export interface EditorGlobals {
-  /** null = no lock (free). number = locked ratio. 'free' = locked to free. */
+  /** Keep this ratio for every image. 'free' = keep it unlocked. null = decide per image. */
   lockedAspectRatio: number | 'free' | null;
-  /** null = not locked. object = locked resize/compress config. */
+  /** Use these output limits for every image. null = decide per image. */
   lockedResizeConfig: ResizeCompressConfig | null;
-  /** The filename for the exported ZIP (without extension). */
   zipFilename: string;
-  /**
-   * Which Auto Crop detection pipeline is active.
-   * 'photo'    = face-detect + passport-ratio expansion (existing behaviour).
-   * 'document' = edge/contour detection for the outer document boundary (new).
-   */
   autoCropMode: AutoCropMode;
-  /**
-   * When true, the selected Auto Crop mode runs automatically the first time
-   * an image is selected (i.e. has no existing cropData yet).  The user still
-   * reviews and adjusts before saving — this never auto-saves.
-   */
+  /** Run auto-crop as soon as an untouched image is opened. */
   autoApplyAutoCrop: boolean;
 }
 
 export const DEFAULT_EDITOR_GLOBALS: EditorGlobals = {
   lockedAspectRatio: null,
   lockedResizeConfig: null,
-  zipFilename: 'batch_export',
+  zipFilename: 'veltrix_export',
   autoCropMode: 'photo',
-  autoApplyAutoCrop: false,
+  autoApplyAutoCrop: true,
 };
 
-export interface ImageStore {
-  images: ImageItem[];
-  activeId: string | null;
-  renameConfig: RenameConfig;
-  editorGlobals: EditorGlobals;
-}
-
-/**
- * Represents the most-recently deleted image, held temporarily so the user
- * can undo the deletion and restore it to its original position.
- */
+/** The last removed image, kept for a moment so the removal can be undone. */
 export interface PendingDelete {
-  /** The full ImageItem that was removed. */
   image: ImageItem;
-  /** The 0-based index it occupied before deletion, so undo can splice it back. */
   index: number;
-  /** Timestamp when the delete was triggered (drives the countdown ring). */
-  startedAt: number;
 }
