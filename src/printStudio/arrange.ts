@@ -4,29 +4,46 @@ import { currentAsset } from '../types';
 import type { ImageItem } from '../types';
 import type { NestItem, NestOptions, NestResult, NestSheet } from './nest';
 import type { NestRequest } from './nest.worker';
+// Part of the page's own code: packing must not wait for the network.
+import NestWorker from './nest.worker?worker&inline';
 import { pictureOutline, takenPaper, tiltedOutlines } from './outline';
 import { placedElements } from './renderPage';
 import type { PaperPiece, PrintDocument, PrintElement } from './types';
 import { PAGE_PRESETS, effectivePageSize } from './units';
 
-const runWorker = (request: NestRequest): Promise<NestResult> => new Promise((resolve, reject) => {
-  const worker = new Worker(new URL('./nest.worker.ts', import.meta.url), { type: 'module' });
-  worker.onmessage = ({ data }: MessageEvent<NestResult>) => { resolve(data); worker.terminate(); };
-  worker.onerror = (e) => { reject(new Error(e.message || 'Arranging stopped')); worker.terminate(); };
-  worker.postMessage(request);
-});
+/** Longest wait beyond the time given to the search. */
+const GRACE_MS = 4000;
 
 /** Several searches at once, each from its own start. The one that saves the most paper wins. */
-async function runNest(request: NestRequest): Promise<NestResult> {
+function runNest(request: NestRequest): Promise<NestResult> {
   const { budgetMs } = request.options;
   const searches = budgetMs < 1000 ? 1 : Math.min(4, Math.max(1, (navigator.hardwareConcurrency || 2) - 1));
-  const results = await Promise.all(Array.from({ length: searches }, (_, seed) =>
-    runWorker({ ...request, options: { ...request.options, seed } })));
   const better = (a: NestResult, b: NestResult) => {
     const at = a.score.findIndex((value, i) => value !== b.score[i]);
     return at >= 0 && a.score[at] < b.score[at] ? a : b;
   };
-  return results.reduce((best, result) => better(result, best));
+  return new Promise((resolve, reject) => {
+    let best: NestResult | null = null;
+    let running = searches;
+    let late = false;
+    const workers: Worker[] = [];
+    const finish = () => {
+      clearTimeout(timer);
+      for (const worker of workers) worker.terminate();
+      if (best) resolve(best);
+      else reject(new Error('Arranging stopped'));
+    };
+    const ended = () => { if (--running === 0 || (late && best)) finish(); };
+    // One slow helper must not hold up a page that others have ready.
+    const timer = setTimeout(() => { late = true; if (best) finish(); }, budgetMs + GRACE_MS);
+    for (let seed = 0; seed < searches; seed++) {
+      const worker = new NestWorker();
+      workers.push(worker);
+      worker.onmessage = ({ data }: MessageEvent<NestResult>) => { best = best ? better(data, best) : data; ended(); };
+      worker.onerror = (e) => { console.error('A search stopped', e.message); ended(); };
+      worker.postMessage({ ...request, options: { ...request.options, seed } } satisfies NestRequest);
+    }
+  });
 }
 
 const sheetOf = (doc: PrintDocument): NestSheet => {
