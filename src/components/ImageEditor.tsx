@@ -14,6 +14,7 @@ import { duplicateItem } from '../core/importFiles';
 import { CropStage } from './CropStage';
 import type { Fit } from './CropStage';
 import { CropThumbnail } from './CropThumbnail';
+import { NumberInput } from './NumberField';
 import { OutputPanel } from './OutputPanel';
 import { RatioPicker } from './RatioPicker';
 import { ResultPreview } from './ResultPreview';
@@ -289,13 +290,12 @@ export function ImageEditor({ image, position, hasNext, store, batchRunning }: P
                 onPointerUp={releaseSlider} onKeyUp={releaseSlider} onBlur={() => setHeldQuarter(null)}
               />
               <button type="button" className="icon-btn icon-btn--box" title="Turn right (Ctrl+→)" aria-label="Turn right" onClick={() => turn(1)}><RotateCw size={16} /></button>
-              <label className="degrees">
-                <input
-                  type="number" min={-180} max={180} step={0.1} aria-label="Rotation in degrees"
-                  value={Number(rotation.toFixed(1)) + 0}
-                  onChange={(e) => straighten(Number(e.target.value), true)}
+              <span className="degrees">
+                <NumberInput
+                  aria-label="Rotation in degrees" min={-180} max={180} step={0.1} live
+                  value={Number(rotation.toFixed(1)) + 0} onChange={(degrees) => straighten(degrees, true)}
                 />°
-              </label>
+              </span>
             </div>
           </section>
 

@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowUp, Copy, Trash2 } from 'lucide-react';
 import type { DisplayUnit, PrintElement } from './types';
-import { NumberField } from './NumberField';
+import { NumberField } from '../components/NumberField';
 import { displayToMm, mmToDisplay } from './units';
 
 interface Props {

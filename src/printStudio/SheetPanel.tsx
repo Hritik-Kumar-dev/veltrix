@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Grid2x2Plus } from 'lucide-react';
-import { NumberField } from './NumberField';
+import { NumberField } from '../components/NumberField';
 
 const SIZES = [
   { label: '35 × 45 mm', width: 35, height: 45 },
@@ -38,8 +38,8 @@ export function SheetPanel({ count, onFill }: Props) {
         </select>
       </label>
       <div className="field-row">
-        <NumberField label="Copies of each" value={copies} min={1} onChange={(v) => setCopies(Math.round(v))} />
-        <NumberField label="Gap (mm)" value={gap} min={0} onChange={setGap} />
+        <NumberField label="Copies of each" value={copies} min={1} whole live onChange={setCopies} />
+        <NumberField label="Gap (mm)" value={gap} min={0} live onChange={setGap} />
       </div>
       <button type="button" className="btn btn--block" disabled={!count} onClick={() => onFill({ width, height, gap, copies })}>
         <Grid2x2Plus size={16} />

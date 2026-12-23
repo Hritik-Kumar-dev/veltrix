@@ -1,5 +1,5 @@
 import type { DisplayUnit, PagePreset, PrintDocument } from './types';
-import { NumberField } from './NumberField';
+import { NumberField } from '../components/NumberField';
 import { DISPLAY_UNITS, PAGE_PRESETS, displayToMm, effectivePageSize, formatLength, mmToDisplay } from './units';
 
 interface Props {
