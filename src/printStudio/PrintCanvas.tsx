@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import type { ImageItem } from '../types';
 import { currentAsset } from '../types';
+import { CutOutline } from './CutOutline';
 import { COVER_TOP, angleTo, resizeElement } from './layout';
 import type { ResizeHandle } from './layout';
 import { CUT, cutLine, placedElements } from './renderPage';
@@ -199,6 +200,7 @@ export function PrintCanvas({ doc, zoom, images, selectedId, onSelect, onUpdate,
               src={currentAsset(image).url} alt="" draggable={false} data-border={el.border || undefined}
               style={el.cover ? { objectFit: 'cover', objectPosition: `50% ${COVER_TOP * 100}%` } : undefined}
             />
+            {el.cutAround !== undefined && <CutOutline el={el} asset={currentAsset(image)} pxPerMm={pxPerMm} />}
             {selected && (
               <>
                 {HANDLES.map((h) => <span key={h} className={`placed-handle placed-handle--${h}`} {...dragProps(h, el)} />)}

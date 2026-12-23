@@ -1,14 +1,12 @@
 /** The paper that pictures really cover, in 1 mm cells. */
 
-import { loadImage } from '../autoCrop/imageView';
-import type { ImageAsset } from '../core/assets';
 import { clearCanvas } from '../imaging/pixels';
 import type { ImageItem } from '../types';
 import { emptyGrid, getCell, gridFrom, stamp } from './bitGrid';
 import type { BitGrid } from './bitGrid';
 import { drawElement, placedElements } from './renderPage';
 import type { PrintDocument, PrintElement } from './types';
-import { pictureBox } from './layout';
+import { cutReach, pictureBox } from './layout';
 import { makePose, sharedCells } from './pose';
 import { currentAsset } from '../types';
 import { effectivePageSize } from './units';
@@ -27,34 +25,46 @@ function toGrid(ctx: CanvasRenderingContext2D, width: number, height: number): B
   });
 }
 
-/** Outline of a picture printed at a size, before any turning. */
-export async function pictureOutline(asset: ImageAsset, width_mm: number, height_mm: number, boxed = false): Promise<BitGrid> {
-  const width = Math.ceil(width_mm - 1e-6);
-  const height = Math.ceil(height_mm - 1e-6);
-  if (boxed || asset.blob.type !== 'image/png') return gridFrom(width, height, () => true);
+/** What decides the paper a picture takes, wherever it lies. */
+export type Printed = Pick<PrintElement, 'width_mm' | 'height_mm' | 'cover' | 'border' | 'cutAround'>;
+
+/** Its size with the cutting outline around it. */
+export const fullSize = (el: Printed) => ({ width: el.width_mm + cutReach(el) * 2, height: el.height_mm + cutReach(el) * 2 });
+
+const isBox = (image: ImageItem, el: Printed) => !!el.cover || !!el.border || currentAsset(image).blob.type !== 'image/png';
+
+/** The cells a picture takes, turned by some degrees, with its centre at cx, cy. */
+async function cellsOf(image: ImageItem, el: Printed, degrees: number, width: number, height: number, cx: number, cy: number): Promise<BitGrid> {
   const [, ctx] = clearCanvas(width * PX, height * PX);
-  ctx.drawImage(await loadImage(asset.url), 0, 0, width_mm * PX, height_mm * PX);
+  await drawElement(ctx, {
+    ...el, id: '', sourceImageId: image.id, lockAspect: true, zIndex: 0, rotation_deg: degrees, x_mm: cx - el.width_mm / 2, y_mm: cy - el.height_mm / 2,
+  }, image, PX, true);
   return toGrid(ctx, width, height);
+}
+
+/** Outline of a picture printed at a size, before any turning. */
+export async function pictureOutline(image: ImageItem, el: Printed): Promise<BitGrid> {
+  const full = fullSize(el);
+  const width = Math.ceil(full.width - 1e-6);
+  const height = Math.ceil(full.height - 1e-6);
+  if (isBox(image, el)) return gridFrom(width, height, () => true);
+  return cellsOf(image, el, 0, width, height, full.width / 2, full.height / 2);
 }
 
 /** Angles tried besides quarter turns. Finer steps make the search slower, not the page shorter. */
 const TILTS = [30, 60];
 
 /** The outline at each of `TILTS`, with the picture's centre in the middle of the cells. */
-export async function tiltedOutlines(asset: ImageAsset, width_mm: number, height_mm: number, boxed = false): Promise<{ rotation: number; outline: BitGrid }[]> {
+export async function tiltedOutlines(image: ImageItem, el: Printed): Promise<{ rotation: number; outline: BitGrid }[]> {
   // Tilting a rectangle only wastes paper.
-  if (boxed || asset.blob.type !== 'image/png') return [];
-  const img = await loadImage(asset.url);
-  return TILTS.map((rotation) => {
+  if (isBox(image, el)) return [];
+  const full = fullSize(el);
+  return Promise.all(TILTS.map(async (rotation) => {
     const rad = (rotation * Math.PI) / 180;
-    const width = Math.ceil(width_mm * Math.cos(rad) + height_mm * Math.sin(rad));
-    const height = Math.ceil(width_mm * Math.sin(rad) + height_mm * Math.cos(rad));
-    const [, ctx] = clearCanvas(width * PX, height * PX);
-    ctx.translate((width * PX) / 2, (height * PX) / 2);
-    ctx.rotate(rad);
-    ctx.drawImage(img, (-width_mm * PX) / 2, (-height_mm * PX) / 2, width_mm * PX, height_mm * PX);
-    return { rotation, outline: toGrid(ctx, width, height) };
-  });
+    const width = Math.ceil(full.width * Math.cos(rad) + full.height * Math.sin(rad));
+    const height = Math.ceil(full.width * Math.sin(rad) + full.height * Math.cos(rad));
+    return { rotation, outline: await cellsOf(image, el, rotation, width, height, width / 2, height / 2) };
+  }));
 }
 
 /** Everything on a page that is not free. */
@@ -66,7 +76,7 @@ export async function takenPaper(doc: PrintDocument, images: ImageItem[]): Promi
   const placed = placedElements(doc, images);
   if (!placed.length) return taken;
   const [, ctx] = clearCanvas(width * PX, height * PX);
-  for (const { el, image } of placed) await drawElement(ctx, el, image, PX);
+  for (const { el, image } of placed) await drawElement(ctx, el, image, PX, true);
   stamp(taken, toGrid(ctx, width, height), 0, 0);
   return taken;
 }
@@ -83,13 +93,13 @@ export async function nearestFree(doc: PrintDocument, el: PrintElement, images: 
   // Its cells just as it lies there, fractions of a millimetre included, on a patch that surely holds it.
   const { width, height } = currentAsset(image);
   const shown = pictureBox(el, width / height);
-  const side = Math.ceil(Math.hypot(shown.width_mm, shown.height_mm)) + 2;
+  const side = Math.ceil(Math.hypot(shown.width_mm, shown.height_mm) + cutReach(shown) * 2) + 2;
   const cx = shown.x_mm + shown.width_mm / 2;
   const cy = shown.y_mm + shown.height_mm / 2;
   const left = Math.floor(cx - side / 2);
   const top = Math.floor(cy - side / 2);
   const [, ctx] = clearCanvas(side * PX, side * PX);
-  await drawElement(ctx, { ...shown, x_mm: shown.x_mm - left, y_mm: shown.y_mm - top }, image, PX);
+  await drawElement(ctx, { ...shown, x_mm: shown.x_mm - left, y_mm: shown.y_mm - top }, image, PX, true);
   const patch = toGrid(ctx, side, side);
   let [x0, y0, x1, y1] = [side, side, 0, 0];
   for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) if (getCell(patch, x, y)) {

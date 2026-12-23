@@ -22,6 +22,8 @@ interface Saved {
   nextPiece: number;
   passport: PassportSettings;
   packing: PackSettings;
+  /** Pictures that get a cutting outline, by image id, with the white border inside it in mm. */
+  cutting: Record<string, number>;
 }
 
 interface State extends Saved {
@@ -32,6 +34,7 @@ const EMPTY: Saved = {
   documents: [], mode: 'free', active: { free: null, passport: null }, displayUnit: 'mm', sizes: {}, pieces: [], nextPiece: 1,
   passport: { width_mm: 35, height_mm: 45, perRow: 6, gap: 1, border: true, copies: 6, counts: {} },
   packing: { gap: 1, margin: PAGE_MARGIN_MM, turn: true, usePieces: false },
+  cutting: {},
 };
 
 /** Pages as earlier versions saved them. */
@@ -95,11 +98,11 @@ const numbered = (state: State, isPage: (doc: PrintDocument) => boolean): State 
 
 export function usePrintStudio() {
   const [state, setState] = useState<State>(loadState);
-  const { documents, mode, active, displayUnit, selectedId, sizes, pieces, nextPiece, passport, packing } = state;
+  const { documents, mode, active, displayUnit, selectedId, sizes, pieces, nextPiece, passport, packing, cutting } = state;
 
   useEffect(
-    () => saveSettings(STORAGE_KEY, { documents, mode, active, displayUnit, sizes, pieces, nextPiece, passport, packing } satisfies Saved),
-    [documents, mode, active, displayUnit, sizes, pieces, nextPiece, passport, packing],
+    () => saveSettings(STORAGE_KEY, { documents, mode, active, displayUnit, sizes, pieces, nextPiece, passport, packing, cutting } satisfies Saved),
+    [documents, mode, active, displayUnit, sizes, pieces, nextPiece, passport, packing, cutting],
   );
 
   const actions = useMemo(() => {
@@ -163,6 +166,15 @@ export function usePrintStudio() {
       setSizes: (patch: Record<string, PrintSize>) => edit((now) => ({ ...now, sizes: { ...now.sizes, ...patch } })),
       setPassport: (patch: Partial<PassportSettings>) => edit((now) => ({ ...now, passport: { ...now.passport, ...patch } })),
       setPacking: (patch: Partial<PackSettings>) => edit((now) => ({ ...now, packing: { ...now.packing, ...patch } })),
+      /** Give all copies of these pictures a cutting outline, now and when placed later, or take it away. */
+      setCutting: (imageIds: string[], group: string, cutAround: number | undefined) => edit((now) => {
+        const others = Object.entries(now.cutting).filter(([id]) => !imageIds.includes(id));
+        return {
+          ...now, cutting: Object.fromEntries(cutAround === undefined ? others : [...others, ...imageIds.map((id) => [id, cutAround] as const)]),
+          documents: now.documents.map((doc) => (doc.group === group
+            ? { ...doc, elements: doc.elements.map((el) => (imageIds.includes(el.sourceImageId) ? { ...el, cutAround } : el)) } : doc)),
+        };
+      }),
       select: (id: string | null) => edit((now) => {
         const page = id && now.documents.find(holds(id));
         return { ...now, active: page ? { ...now.active, [now.mode]: page.id } : now.active, selectedId: id };
@@ -210,7 +222,7 @@ export function usePrintStudio() {
   const doc = documents.find((d) => d.id === active[mode])!;
   const pages = documents.filter((d) => d.group === doc.group);
   return {
-    documents, active, pages, doc, mode, displayUnit, sizes, pieces, nextPiece, passport, packing, ...actions,
+    documents, active, pages, doc, mode, displayUnit, sizes, pieces, nextPiece, passport, packing, cutting, ...actions,
     selected: pages.flatMap((page) => page.elements).find((el) => el.id === selectedId) ?? null,
   };
 }

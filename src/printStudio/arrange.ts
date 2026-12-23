@@ -6,7 +6,8 @@ import type { NestItem, NestOptions, NestResult, NestSheet } from './nest';
 import type { NestRequest } from './nest.worker';
 // Part of the page's own code: packing must not wait for the network.
 import NestWorker from './nest.worker?worker&inline';
-import { pictureOutline, takenPaper, tiltedOutlines } from './outline';
+import { cutReach } from './layout';
+import { fullSize, pictureOutline, takenPaper, tiltedOutlines } from './outline';
 import { placedElements } from './renderPage';
 import type { PaperPiece, PrintDocument, PrintElement } from './types';
 import { PAGE_PRESETS, effectivePageSize } from './units';
@@ -68,14 +69,12 @@ async function toItems(elements: PrintElement[], images: ImageItem[], tilt: bool
   const outlines = new Map<string, Promise<Pick<NestItem, 'outline' | 'angled'>>>();
   const byId = new Map(images.map((image) => [image.id, image]));
   return Promise.all(elements.map(async (el) => {
-    const asset = currentAsset(byId.get(el.sourceImageId)!);
-    const boxed = !!el.cover || !!el.border;
-    const key = `${asset.url} ${el.width_mm.toFixed(2)} ${el.height_mm.toFixed(2)} ${boxed}`;
+    const image = byId.get(el.sourceImageId)!;
+    const key = `${currentAsset(image).url} ${el.width_mm.toFixed(2)} ${el.height_mm.toFixed(2)} ${!!el.cover || !!el.border} ${el.cutAround}`;
     if (!outlines.has(key)) {
-      const size = [asset, el.width_mm, el.height_mm, boxed] as const;
-      outlines.set(key, Promise.all([pictureOutline(...size), tilt ? tiltedOutlines(...size) : []]).then(([outline, angled]) => ({ outline, angled })));
+      outlines.set(key, Promise.all([pictureOutline(image, el), tilt ? tiltedOutlines(image, el) : []]).then(([outline, angled]) => ({ outline, angled })));
     }
-    return { id: el.id, width: el.width_mm, height: el.height_mm, ...await outlines.get(key)! };
+    return { id: el.id, ...fullSize(el), ...await outlines.get(key)! };
   }));
 }
 
@@ -111,8 +110,9 @@ function fitPaper(elements: PrintElement[], paper: NestSheet, margin: number, tu
   const [w, h] = [Math.floor(paper.width - margin * 2) - 0.01, Math.floor(paper.height - margin * 2) - 0.01];
   return {
     elements: elements.map((el) => {
-      const upright = Math.min(w / el.width_mm, h / el.height_mm);
-      const scale = turn ? Math.max(upright, Math.min(h / el.width_mm, w / el.height_mm)) : upright;
+      const round = cutReach(el) * 2;
+      const upright = Math.min((w - round) / el.width_mm, (h - round) / el.height_mm);
+      const scale = turn ? Math.max(upright, Math.min((h - round) / el.width_mm, (w - round) / el.height_mm)) : upright;
       if (scale >= 1) return el;
       shrunk++;
       return { ...el, width_mm: el.width_mm * scale, height_mm: el.height_mm * scale };

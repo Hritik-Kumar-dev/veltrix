@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { ArrowDown, ArrowUp, Copy, Link2, Link2Off, RotateCw, Trash2, X } from 'lucide-react';
 import { NumberField } from '../components/NumberField';
 import type { ImageItem } from '../types';
+import { CutOutlineField } from './CutOutlineField';
 import { LOW_DPI } from './layout';
 import { PictureTools } from './PictureTools';
 import type { PictureActions } from './PictureTools';
@@ -86,6 +87,7 @@ export function PictureCard({ element: el, image, unit, dpi, actions, onChange, 
       </div>
       {dpi < LOW_DPI && <p className="size-warning">Only {dpi} dpi, prints soft. Try HD or UHD.</p>}
       <PictureTools images={[image]} actions={actions} />
+      {!el.cover && <CutOutlineField value={el.cutAround} onChange={(cutAround) => onChange({ cutAround })} />}
       <details className="card-more">
         <summary>Position</summary>
         <div className="field-row">

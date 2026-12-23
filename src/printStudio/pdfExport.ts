@@ -6,6 +6,7 @@ import { toBlob } from '../core/encode';
 import { clearCanvas } from '../imaging/pixels';
 import { currentAsset } from '../types';
 import type { ImageItem } from '../types';
+import { CUT_AROUND, cutLinesOf, svgPath } from './cutLines';
 import { coverCrop, pdfPlacement } from './layout';
 import { BORDER, CUT, cutLine, placedElements } from './renderPage';
 import type { PrintDocument, PrintElement } from './types';
@@ -63,6 +64,18 @@ export async function exportToPdf(docs: PrintDocument[], images: ImageItem[]): P
         page.drawRectangle({
           x: x * POINTS_PER_MM, y: y * POINTS_PER_MM, width: el.width_mm * POINTS_PER_MM, height: el.height_mm * POINTS_PER_MM,
           rotate: degrees(rotation), borderWidth: BORDER.width * POINTS_PER_MM, borderColor: grayscale(BORDER.grey),
+        });
+      }
+      const lines = await cutLinesOf(asset, el);
+      if (lines.length) {
+        const rad = (el.rotation_deg * Math.PI) / 180;
+        const [cx, cy] = [el.x_mm + el.width_mm / 2, el.y_mm + el.height_mm / 2];
+        // Measured down from the top of the page, as SVG paths are.
+        const onPage = lines.map((line) => line.map(([px, py]): [number, number] => [
+          (cx + px * Math.cos(rad) - py * Math.sin(rad)) * POINTS_PER_MM, (cy + px * Math.sin(rad) + py * Math.cos(rad)) * POINTS_PER_MM,
+        ]));
+        page.drawSvgPath(svgPath(onPage), {
+          x: 0, y: height_mm * POINTS_PER_MM, borderWidth: CUT_AROUND.width * POINTS_PER_MM, borderColor: grayscale(CUT_AROUND.grey),
         });
       }
     }

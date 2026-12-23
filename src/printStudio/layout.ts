@@ -10,6 +10,11 @@ type Box = Pick<PrintElement, 'x_mm' | 'y_mm' | 'width_mm' | 'height_mm'>;
 
 const MIN_SIZE = 5;
 
+/** A cutting outline keeps at least this far from the picture, so that it never runs over it. */
+export const LEAST_SPACE = 0.2;
+/** How far a picture's cutting outline reaches beyond its own box, the line's thickness included. */
+export const cutReach = (el: Pick<PrintElement, 'cutAround'>): number => (el.cutAround === undefined ? 0 : Math.max(el.cutAround, LEAST_SPACE) + 0.3);
+
 const rotate = (x: number, y: number, degrees: number): [number, number] => {
   const rad = (degrees * Math.PI) / 180;
   return [x * Math.cos(rad) - y * Math.sin(rad), x * Math.sin(rad) + y * Math.cos(rad)];
@@ -173,9 +178,10 @@ export function coverCrop(width: number, height: number, ratio: number): { x: nu
 export const COVER_TOP = 0.3;
 
 /** Lowest point that anything on the page reaches. */
-export const contentBottom = (elements: (Box & { rotation_deg?: number })[]): number => Math.max(0, ...elements.map((el) => {
+export const contentBottom = (elements: (Box & { rotation_deg?: number; cutAround?: number })[]): number => Math.max(0, ...elements.map((el) => {
   const rad = ((el.rotation_deg ?? 0) * Math.PI) / 180;
-  const half = (Math.abs(el.width_mm * Math.sin(rad)) + Math.abs(el.height_mm * Math.cos(rad))) / 2;
+  const half = (Math.abs(el.width_mm * Math.sin(rad)) + Math.abs(el.height_mm * Math.cos(rad))) / 2
+    + cutReach(el) * (Math.abs(Math.sin(rad)) + Math.abs(Math.cos(rad)));
   return el.y_mm + el.height_mm / 2 + half;
 }));
 

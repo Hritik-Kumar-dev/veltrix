@@ -42,6 +42,7 @@
 .placed-handle--w { top: 50%; left: 0; cursor: ew-resize; }
 .placed-handle--rotate { top: -24px; left: 50%; border-radius: 50%; background: #b26a00; cursor: grab; }
 
+.cut-outline { position: absolute; top: 50%; left: 50%; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
 .placed img[data-border] { box-shadow: 0 0 0 0.5px #999; }
 
 /* ── Several pages, one below the other ──────────────────────────── */
@@ -65,6 +66,8 @@
 .card-head { display: flex; align-items: center; margin-right: -6px; }
 .card-name { flex: 1; min-width: 0; margin-right: 4px; overflow: hidden; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .card-head .icon-btn { width: 29px; height: 30px; }
+.cut-field { display: grid; gap: 5px; }
+.cut-field .field { display: grid; grid-template-columns: 1fr 76px; align-items: center; gap: 10px; padding-left: 24px; }
 .card-more summary { width: fit-content; color: var(--text-2); font-size: 13px; cursor: pointer; }
 .card-more .field-row { margin-top: 8px; }
 .card-more input { padding-inline: 7px; }

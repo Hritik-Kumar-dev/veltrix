@@ -17,7 +17,7 @@ Everything runs in the browser. Photos are never uploaded.
 - **Output limits.** Largest width, height and file size, for one image or the whole batch.
 - **Background.** Removes the background of photos by finding the subject, and of drawings by their plain colour, exactly to the line. Leaves it clear or puts a colour behind, with brushes to correct the result.
 - **Rename.** Drag into order, then number with a prefix.
-- **Print, free layout.** Select pictures, set their exact size and copies, and they are packed at any angle by their real outline onto the least paper. Drag one anywhere and it stays there. Pictures never overlap or leave the page. Quality, colour and background can be changed right beside the picture. Saves PDF at true size, PNG or JPG.
+- **Print, free layout.** Select pictures, set their exact size and copies, and they are packed at any angle by their real outline onto the least paper. Drag one anywhere and it stays there. The pictures you choose get a cutting outline, with a white border as wide as you like. Pictures never overlap or leave the page. Quality, colour and background can be changed right beside the picture. Saves PDF at true size, PNG or JPG.
 - **Print, passport photos.** Indian passport, 2 × 2 inch, PAN card, stamp or your own size, with the number of photos per row and per person. When they need more than one page, it asks: more pages or smaller photos.
 - **Leftover paper.** A dotted line marks where to cut off the blank rest. The rest gets a number, printed on it and kept in a list, and can be chosen as paper later.
 - **Quality.** HD and UHD redraw missing detail in small pictures. Automatic or manual correction of light and colour.

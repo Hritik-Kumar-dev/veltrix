@@ -14,7 +14,7 @@ import { safeFileName } from '../renameUtils';
 import { croppedAsset, currentAsset } from '../types';
 import type { EnhanceSettings, ImageItem } from '../types';
 import { addToPages, onPiece, packPages, pageLike, shrinkToPage } from './arrange';
-import { SHEET_MARGIN_MM, countOf, fitOnePage, gridFor, pagesNeeded, pictureBox, pieceName, printDpi, resolveSize } from './layout';
+import { SHEET_MARGIN_MM, countOf, cutReach, fitOnePage, gridFor, pagesNeeded, pictureBox, pieceName, printDpi, resolveSize } from './layout';
 import { nearestFree } from './outline';
 import { PagePanel } from './PagePanel';
 import { PassportPanel } from './PassportPanel';
@@ -25,6 +25,7 @@ import { PictureTools } from './PictureTools';
 import type { PictureActions } from './PictureTools';
 import { PrintCanvas, TRAY_TYPE } from './PrintCanvas';
 import { cutLine, placedElements, renderPage } from './renderPage';
+import { CutOutlineField } from './CutOutlineField';
 import { SavePaperPanel } from './SavePaperPanel';
 import { PX_PER_MM, effectivePageSize } from './units';
 import type { PaperPiece, PrintDocument, PrintElement } from './types';
@@ -78,8 +79,13 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
   const [askPages, setAskPages] = useState<{ total: number; pages: number } | null>(null);
   const removal = useBackgroundRemoval(store);
   /** For work that goes on after pictures or pages changed. */
-  const latest = useRef({ images, pages, group: doc.group, selectedId: studio.selected?.id ?? null });
-  useEffect(() => { latest.current = { images, pages, group: doc.group, selectedId: studio.selected?.id ?? null }; });
+  const latest = useRef({ images, pages, documents: studio.documents, group: doc.group, selectedId: studio.selected?.id ?? null });
+  useEffect(() => { latest.current = { images, pages, documents: studio.documents, group: doc.group, selectedId: studio.selected?.id ?? null }; });
+  /** Call right after changing the pages: waits until `latest` has the change. */
+  const pagesChanged = async () => {
+    const before = latest.current.documents;
+    for (let tries = 0; tries < 60 && latest.current.documents === before; tries++) await nextRender();
+  };
 
   // Zoom: null follows the window so that a whole page is always in view.
   const [chosenZoom, setZoom] = useState<number | null>(null);
@@ -128,12 +134,19 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
     ), { id: 'pages', duration: 9000 });
   };
 
+  /** The cutting outline of a picture: as on this layout, or as asked for before it was placed. */
+  const cutOf = (image: ImageItem): number | undefined => {
+    const here = placed.filter((item) => item.image.id === image.id);
+    return here.length ? here.find(({ el }) => el.cutAround !== undefined)?.el.cutAround : studio.cutting[image.id];
+  };
+
   const newElement = (image: ImageItem): PrintElement => {
     const asset = currentAsset(image);
     const size = resolveSize(studio.sizes[image.id], asset.width / asset.height);
     return {
       id: crypto.randomUUID(), sourceImageId: image.id, lockAspect: size.fixed !== 'both', rotation_deg: 0, zIndex: 0,
       x_mm: 0, y_mm: 0, width_mm: size.width_mm, height_mm: size.height_mm,
+      cutAround: cutOf(image),
     };
   };
 
@@ -205,9 +218,10 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
     const paper = effectivePageSize(target);
     const rad = (el.rotation_deg * Math.PI) / 180;
     const [c, n] = [Math.abs(Math.cos(rad)), Math.abs(Math.sin(rad))];
+    const round = cutReach(el) * 2 * (c + n);
     const most = Math.min(
-      (Math.floor(paper.width_mm - margin * 2) - 0.01) / (el.width_mm * c + el.height_mm * n),
-      (Math.floor(paper.height_mm - margin * 2) - 0.01) / (el.width_mm * n + el.height_mm * c),
+      (Math.floor(paper.width_mm - margin * 2) - 0.01 - round) / (el.width_mm * c + el.height_mm * n),
+      (Math.floor(paper.height_mm - margin * 2) - 0.01 - round) / (el.width_mm * n + el.height_mm * c),
     );
     if (most < 1) {
       el = {
@@ -239,11 +253,16 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
   const changeSelected = (patch: Partial<Omit<PrintElement, 'id'>>) => {
     if (!selected) return;
     const isSize = patch.width_mm !== undefined || patch.height_mm !== undefined;
-    if (isSize && !manual && mode === 'free') {
+    if ('cutAround' in patch && manual) {
+      studio.updateElement(selected.id, patch);
+      if (patch.cutAround !== undefined) void pagesChanged().then(() => settle(selected.id));
+      return;
+    }
+    if ((isSize || 'cutAround' in patch) && !manual && mode === 'free') {
       const { id } = selected;
       studio.updateElement(id, patch);
       void work('pack', async () => {
-        await nextRender();
+        await pagesChanged();
         warnShrunk((await pack([], packing, id)).shrunk);
       });
       return;
@@ -254,6 +273,27 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
       y_mm: selected.y_mm + (selected.height_mm - (patch.height_mm ?? selected.height_mm)) / 2,
     } : {};
     void settle(selected.id, { ...middle, ...patch }, undefined, patch.lockAspect === undefined);
+  };
+
+  /** An outline for the pictures picked on the left. It takes paper too: pack again, or make room by hand. */
+  const changeCutting = (cutAround: number | undefined) => {
+    const ids = picked.map((image) => image.id);
+    const changed = placed.filter(({ image }) => ids.includes(image.id));
+    if (changed.length) announce(cutAround === undefined ? 'Cutting outline removed' : 'Cutting outline added');
+    studio.setCutting(ids, doc.group, cutAround);
+    if (!changed.length || (manual && cutAround === undefined)) return;
+    void work('pack', async () => {
+      await pagesChanged();
+      if (!manual) {
+        warnShrunk((await pack([])).shrunk);
+        return;
+      }
+      for (const { el } of changed) {
+        await settle(el.id);
+        await pagesChanged();
+      }
+      studio.select(null);
+    });
   };
 
   const duplicate = async (id: string) => {
@@ -275,7 +315,7 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
     const dropped = { ...el, zIndex, x_mm: x - el.width_mm / 2, y_mm: y - el.height_mm / 2 };
     studio.setPages(doc.group, pages.map((p) => (p.id === target.id ? { ...p, elements: [...p.elements, dropped] } : p)), { select: el.id });
     setPicked([]);
-    await nextRender();
+    await pagesChanged();
     await settle(el.id);
   };
 
@@ -510,7 +550,14 @@ export default function PrintStudio({ store, onImport, importing, onFixEdges }: 
           ) : picked.length > 0 ? (
             <PickPanel images={picked} sizes={studio.sizes} unit={displayUnit} busy={busy !== null} onSizes={studio.setSizes} onPlace={() => void placePicked()} />
           ) : !placed.length && <p className="hint print-start">Select pictures, set their size here, and put them on the page.</p>}
-          {picked.length > 0 && <section className="panel"><PictureTools images={picked} actions={actions} /></section>}
+          {picked.length > 0 && (
+            <section className="panel">
+              <PictureTools images={picked} actions={actions} />
+              {mode === 'free' && (
+                <CutOutlineField value={picked.every((image) => cutOf(image) !== undefined) ? cutOf(picked[0]) : undefined} disabled={busy !== null} onChange={changeCutting} />
+              )}
+            </section>
+          )}
           {mode === 'free' && placed.length > 0 && !picked.length && (
             <SavePaperPanel
               pictures={placed.length} pages={pages.length} pieces={pieces.length} settings={packing} manual={manual} busy={busy}

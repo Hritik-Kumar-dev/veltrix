@@ -28,6 +28,8 @@ export interface PrintElement {
   cover?: boolean;
   /** A thin line around it to cut along. */
   border?: boolean;
+  /** Print a line to cut along, this many mm away from what is visible. None when left out. */
+  cutAround?: number;
 }
 
 /** Free layouts and passport sheets are kept apart. */

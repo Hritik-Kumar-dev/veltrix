@@ -3,6 +3,7 @@ import { toBlob } from '../core/encode';
 import { newCanvas } from '../core/renderCrop';
 import { currentAsset } from '../types';
 import type { ImageItem } from '../types';
+import { CUT_AROUND, cutLinesOf } from './cutLines';
 import { blankStrip, coverCrop, pictureBox, pieceName } from './layout';
 import type { PrintDocument, PrintElement } from './types';
 import { effectivePageSize } from './units';
@@ -30,9 +31,11 @@ export const BORDER = { width: 0.2, grey: 0.6 };
 /** Dash and gap, line width, and the number's size and place under the line, in mm. */
 export const CUT = { dash: [1, 1.6], width: 0.3, grey: 0.35, text: 3.2, left: 6, below: 4.4 };
 
-export async function drawElement(ctx: CanvasRenderingContext2D, el: PrintElement, image: ImageItem, pxPerMm: number): Promise<void> {
+/** `filled` covers all paper inside the cutting outline, to see what is taken instead of what is printed. */
+export async function drawElement(ctx: CanvasRenderingContext2D, el: PrintElement, image: ImageItem, pxPerMm: number, filled = false): Promise<void> {
   const asset = currentAsset(image);
   const img = await loadImage(asset.url);
+  const lines = await cutLinesOf(asset, el);
   const width = el.width_mm * pxPerMm;
   const height = el.height_mm * pxPerMm;
   ctx.save();
@@ -45,6 +48,18 @@ export async function drawElement(ctx: CanvasRenderingContext2D, el: PrintElemen
     ctx.strokeStyle = `rgb(${Array(3).fill(BORDER.grey * 255).join(' ')})`;
     ctx.lineWidth = BORDER.width * pxPerMm;
     ctx.strokeRect(-width / 2, -height / 2, width, height);
+  }
+  if (lines.length) {
+    ctx.strokeStyle = `rgb(${Array(3).fill(CUT_AROUND.grey * 255).join(' ')})`;
+    ctx.lineWidth = CUT_AROUND.width * pxPerMm;
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    for (const line of lines) {
+      line.forEach(([x, y], i) => (i ? ctx.lineTo(x * pxPerMm, y * pxPerMm) : ctx.moveTo(x * pxPerMm, y * pxPerMm)));
+      ctx.closePath();
+    }
+    if (filled) ctx.fill();
+    ctx.stroke();
   }
   ctx.restore();
 }
